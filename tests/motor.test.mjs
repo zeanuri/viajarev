@@ -156,3 +156,65 @@ test("factorConsumo no multiplica la recuperación en bajada (usuario, 27-nov)",
   assert.ok(Math.abs(mas.regenKwh - base.regenKwh) < 1e-12);
   assert.ok(mas.kwh > base.kwh);
 });
+
+// ---- tiempo acumulado por nodo (tNodo) y tiempo «lento» (tCondLentoH): solo tiempo, la energía no cambia
+// 100 km de autovía a 100 km/h (crucero 100; el límite sin dato es 120): 400 tramos de 250 m, 1 h exacta de conducción
+function simula100({ vEstimada = 200, mitad, v, crucero = 100 } = {}) {
+  let tramos = tramosSinteticos(100, { vEstimada, v });
+  if (mitad !== undefined) tramos = tramos.map((t, i) => (i < tramos.length / 2 ? { ...t, vEstimada: mitad } : t));
+  return { tramos, r: simular({ tramos, P, crucero, meteo: meteoFija({ T: 15 }), salidaMs: SAL, soc0: 100, masaKg: MASA }) };
+}
+
+test("tNodo: n+1 valores acumulados en segundos, el primero 0 y el último igual a tCondH", () => {
+  const { tramos, r } = simula100();
+  assert.equal(r.tNodo.length, tramos.length + 1);
+  assert.equal(r.tNodo.length, r.socNodo.length);
+  assert.equal(r.tNodo[0], 0);
+  for (let i = 1; i < r.tNodo.length; i++) assert.ok(r.tNodo[i] > r.tNodo[i - 1], `tNodo[${i}] no crece`);
+  assert.equal(r.tNodo.at(-1), r.tCondH * 3600);
+  assert.ok(Math.abs(r.tNodo.at(-1) - 3600) < 1e-6, "100 km a 100 km/h son 3.600 s");
+  assert.ok(Math.abs(r.tNodo[200] - 1800) < 1e-6, "a mitad de ruta, 1.800 s");
+  assert.equal(r.llegadaMs, SAL + r.tNodo.at(-1) * 1000);
+});
+
+test("tCondLentoH: igual a tCondH si ningún tramo tiene vEstimada por debajo de la velocidad usada (o no la tiene)", () => {
+  for (const vEstimada of [200, 100, null]) {
+    const { r } = simula100({ vEstimada });
+    assert.equal(r.tCondLentoH, r.tCondH, `vEstimada ${vEstimada}`);
+  }
+  const sin = simular({ tramos: tramosSinteticos(100).map(({ vEstimada, ...t }) => t), P, crucero: 100, meteo: meteoFija({ T: 15 }), salidaMs: SAL, soc0: 100, masaKg: MASA });
+  assert.equal(sin.tCondLentoH, sin.tCondH);
+  const cero = simula100({ vEstimada: 0 }).r; // 0 no es una velocidad: se ignora
+  assert.equal(cero.tCondLentoH, cero.tCondH);
+});
+
+test("tCondLentoH: con la mitad de la ruta a vEstimada 80 (el resto a 100 km/h) suma 7,5 min a la hora de conducción", () => {
+  const { r } = simula100({ mitad: 80 });
+  // 50 km a 80 km/h + 50 km a 100 km/h = 0,625 + 0,5 h; a la velocidad elegida, 1 h
+  assert.ok(Math.abs(r.tCondH - 1) < 1e-9);
+  assert.ok(Math.abs(r.tCondLentoH - 1.125) < 1e-9, `${r.tCondLentoH}`);
+  assert.ok(Math.abs((r.tCondLentoH - r.tCondH) * 60 - 7.5) < 1e-6);
+  // la velocidad media sigue calculada con el tiempo de hoy
+  assert.ok(Math.abs(r.velMedia - 100) < 1e-6);
+});
+
+test("la vEstimada más baja en autovía y carretera no cambia la energía, la batería ni la velocidad de ningún tramo (solo el tiempo lento)", () => {
+  const a = simula100({ vEstimada: 200 }).r;
+  const b = simula100({ mitad: 60 }).r;
+  assert.deepEqual(b.socNodo, a.socNodo);
+  assert.deepEqual(b.tNodo, a.tNodo);
+  assert.equal(b.kwh, a.kwh);
+  assert.equal(b.kwh100, a.kwh100);
+  assert.deepEqual(b.filas, a.filas);
+  assert.equal(b.tCondH, a.tCondH);
+  assert.ok(b.tCondLentoH > a.tCondLentoH);
+  // en una carretera nacional pasa lo mismo
+  const nac = (vEstimada) => simular({ tramos: tramosSinteticos(50, { clase: "nacional", vEstimada }), P, crucero: 80, meteo: meteoFija({ T: 15 }), salidaMs: SAL, soc0: 100, masaKg: MASA });
+  assert.deepEqual(nac(40).socNodo, nac(200).socNodo);
+  assert.ok(nac(40).tCondLentoH > nac(200).tCondLentoH);
+});
+
+test("con la velocidad de un tramo forzada (`tr.v`, casos de paridad) el tiempo lento es el de hoy aunque haya vEstimada más baja", () => {
+  const { r } = simula100({ vEstimada: 30, v: 100 });
+  assert.equal(r.tCondLentoH, r.tCondH);
+});

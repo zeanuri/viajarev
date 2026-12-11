@@ -1,4 +1,4 @@
-// Pruebas de la elección de coche de «Mi coche» (28-nov): factor de consumo, tracción, índice del listado cerrado y selectores encadenados (js/coches.js),
+// Pruebas de la elección de coche de «Mi coche» (28-nov): consumo de referencia sugerido, batería sugerida, tracción, índice del listado cerrado y selectores encadenados (js/coches.js),
 // «Mi coche no está» y las fichas de antes, el correo «Proponer un coche que falta» y la página. Sin red.
 //   node --test tests/vehiculos.test.mjs
 import { test } from "node:test";
@@ -7,8 +7,8 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { parametros } from "../js/motor.js";
-import { CONSUMO_REF_WH_KM, factorDeConsumo, LIMITES, cocheDefecto, leerCoche, ID_DEFECTO, hayFicha } from "../js/coche.js";
-import { traccionDeTexto, idGrupo, indexarVehiculos, datosDeGrupo, etiquetaTecnica, grupoDeFicha, acabadosDeGrupo, acabadoVigente, normalizar, claveCoche, ATRIBUCION_DGT, ATRIBUCION_OPEN_EV } from "../js/coches.js";
+import { CONSUMO_REF_WH_KM, LIMITES, cocheDefecto, leerCoche, ID_DEFECTO, hayFicha, consumoRefMotor } from "../js/coche.js";
+import { traccionDeTexto, idGrupo, indexarVehiculos, datosDeGrupo, referenciaDeGrupo, bateriaCuadra, bateriaSugerida, COCIENTE_BATERIA, DIVISOR_BATERIA_SUGERIDA, textoAutonomiaReferencia, avisoBateria, textoEstadoConsumo, etiquetaTecnica, grupoDeFicha, acabadosDeGrupo, acabadoVigente, normalizar, claveCoche, ATRIBUCION_DGT, ATRIBUCION_OPEN_EV } from "../js/coches.js";
 import { correoCoche, TEXTO_PROPONER_COCHE, CORREO_DESARROLLO } from "../js/vista.js";
 import { AUTONOMIA_MIN_WLTP_KM } from "../js/contrato.js";
 
@@ -18,33 +18,52 @@ const leer = (ruta) => JSON.parse(readFileSync(join(raiz, ruta), "utf8"));
 const P = parametros(leer("datos/vehiculo.json"));
 const sn = (s) => s.replaceAll(" ", " ");
 
-// ------------------------------------------------------------------------------------------------ factor de consumo
+// ------------------------------------------------------------------------------------------------ consumo de referencia sugerido
 
-test("factor de consumo = consumo WLTP de la DGT ÷ 134 Wh/km, a 2 decimales y acotado a [0,5, 2]; el C-HR+ da 1 exacto", () => {
+test("consumo de referencia sugerido: Toyota, Lexus y Subaru = 180 × WLTP ÷ 134; el resto, 1,20 × WLTP; sin consumo, null; acotado a 90-360", () => {
   assert.equal(CONSUMO_REF_WH_KM, 134);
-  assert.equal(factorDeConsumo(134), 1);
-  assert.equal(factorDeConsumo(157), 1.17, "el Electric 350 AWD-i: 157 / 134");
-  assert.equal(factorDeConsumo(150), 1.12);
-  assert.equal(factorDeConsumo(130), 0.97);
-  assert.equal(factorDeConsumo(201), 1.5);
-  // acotado
-  assert.equal(factorDeConsumo(40), LIMITES.factor[0]);
-  assert.equal(factorDeConsumo(300), LIMITES.factor[1]);
-  assert.equal(factorDeConsumo(134 * 2), 2);
-  assert.equal(factorDeConsumo(134 / 2), 0.5);
-  // sin consumo, sin factor
-  for (const malo of [null, undefined, 0, -3, NaN, "134"]) assert.equal(factorDeConsumo(malo), null, String(malo));
-  // la fórmula vieja (16,9 de Open EV Data) ya no existe
-  assert.ok(!readFileSync(join(raiz, "js", "coche.js"), "utf8").includes("CONSUMO_REF_KWH100"));
+  assert.equal(consumoRefMotor(P), 180);
+  const g = (marca, wh) => ({ marca, modelo: "X", kw: 100, km: 400, wh });
+  // los cuatro ejemplos del encargo
+  assert.equal(referenciaDeGrupo(g("Toyota", 134), P), 180, "C-HR+ de 605 km");
+  assert.equal(referenciaDeGrupo(g("Toyota", 157), P), 211, "C-HR+ AWD");
+  assert.equal(referenciaDeGrupo(g("Tesla", 132), P), 158, "Model 3");
+  assert.equal(referenciaDeGrupo(g("Kia", 153), P), 184, "EV3");
+  // Lexus y Subaru como Toyota (sin importar mayúsculas ni acentos); las demás, por 1,20
+  assert.equal(referenciaDeGrupo(g("LEXUS", 150), P), 201);
+  assert.equal(referenciaDeGrupo(g("subaru", 150), P), 201);
+  assert.equal(referenciaDeGrupo(g("Mazda", 150), P), 180);
+  // sin consumo, sin referencia; acotado
+  for (const malo of [null, undefined, 0, -3, NaN, "134"]) assert.equal(referenciaDeGrupo(g("Kia", malo), P), null, String(malo));
+  assert.equal(referenciaDeGrupo(g("Kia", 40), P), LIMITES.consumoRef[0]);
+  assert.equal(referenciaDeGrupo(g("Kia", 400), P), LIMITES.consumoRef[1]);
+  assert.equal(referenciaDeGrupo(g("Toyota", 400), P), LIMITES.consumoRef[1]);
+  assert.equal(referenciaDeGrupo(null, P), null);
 });
 
-test("el factor de la lista propia no cambia con la fórmula nueva: Electric 250 sigue en 1 y el Electric 350 sale de 157 / 134", () => {
-  const real = leer("datos/vehiculos_es.json").vehiculos.filter((v) => v.origen === "propio");
-  assert.equal(real.length, 2);
-  const por = Object.fromEntries(real.map((v) => [v.km, datosDeGrupo(v).factor]));
-  assert.deepEqual(por, { 500: 1.17, 605: 1 });
-  assert.equal(cocheDefecto(P).factor, 1);
-  assert.equal(Math.round((16.9 / 16.9) * 100) / 100, por[605], "la fórmula anterior también daba 1");
+test("consumo de referencia sugerido sobre la lista real, ponderado por matriculaciones: ninguno por debajo de 130 Wh/km y al menos el 99 % entre 130 y 280 (decisión del usuario, 11-dic)", () => {
+  const vs = leer("datos/vehiculos_es.json").vehiculos;
+  let total = 0, bajo = 0, medio = 0;
+  for (const v of vs) {
+    const r = referenciaDeGrupo(v, P);
+    assert.ok(Number.isInteger(r) && r >= LIMITES.consumoRef[0] && r <= LIMITES.consumoRef[1], idGrupo(v));
+    total += v.n;
+    if (r < 130) bajo += v.n;
+    else if (r <= 280) medio += v.n;
+  }
+  // el más bajo de la lista es el Ioniq (115 Wh/km WLTP → 138); por encima de 280 quedan furgonetas y SUV grandes (0,8 %), con su valor y el aviso de «poco habitual»
+  assert.equal(bajo, 0, `por debajo de 130: ${((100 * bajo) / total).toFixed(2)} %`);
+  assert.ok(medio / total >= 0.99, `entre 130 y 280: ${((100 * medio) / total).toFixed(2)} %`);
+  // el C-HR+ de por defecto de la lista da exactamente el motor (factorConsumo 1)
+  assert.equal(referenciaDeGrupo(vs.find((v) => idGrupo(v) === ID_DEFECTO), P), 180);
+});
+
+test("el consumo de referencia del motor es 180 Wh/km y el C-HR+ de por defecto da factorConsumo 1 exacto", async () => {
+  const { factorDeCoche } = await import("../js/coche.js");
+  assert.equal(consumoRefMotor(P), 180);
+  assert.equal(cocheDefecto(P).consumoRef, 180);
+  assert.equal(factorDeCoche(cocheDefecto(P), P), 1);
+  assert.equal(factorDeCoche(null, P), 1);
 });
 
 // ------------------------------------------------------------------------------------------------ tracción
@@ -85,8 +104,8 @@ test("el id de un grupo es marca-modelo-kW-km-Wh; el del C-HR+ Electric 250 es e
   const d = cocheDefecto(P);
   const g = grupoDeFicha(real, d);
   assert.ok(g, "la ficha por defecto es de un grupo del listado");
-  const dg = datosDeGrupo(g);
-  assert.deepEqual([dg.bateriaKwh, dg.cargaMaxKw, dg.factor, dg.version], [d.bateriaKwh, d.cargaMaxKw, d.factor, d.version]);
+  const dg = datosDeGrupo(g, P);
+  assert.deepEqual([dg.bateriaKwh, dg.cargaMaxKw, dg.consumoRef, dg.version], [d.bateriaKwh, d.cargaMaxKw, d.consumoRef, d.version]);
   assert.ok(g.anios.includes(d.anio));
 });
 
@@ -131,28 +150,94 @@ test("dos versiones del mismo modelo con los mismos kW y autonomía se distingue
   assert.ok(versiones > 900);
 });
 
-test("lo que rellena un grupo y de dónde sale: dato propio, factor de la DGT, aproximado de Open EV Data o «escríbela tú»", () => {
-  const propio = datosDeGrupo(LISTA[0]);
-  assert.deepEqual([propio.bateriaKwh, propio.cargaMaxKw, propio.factor], [72, 150, 1]);
-  assert.equal(propio.texto, "Datos propios revisados (2026-11-28): batería 72 kWh y carga 150 kW. Factor 1 por el consumo WLTP de la DGT (134 Wh/km).");
-  const e350 = datosDeGrupo(LISTA[1]);
-  assert.equal(e350.factor, 1.17);
-  assert.match(e350.texto, /Factor 1,17 por el consumo WLTP de la DGT \(157 Wh\/km\)\.$/);
-  const aprox = datosDeGrupo(LISTA[5]);
-  assert.equal(aprox.texto, "Batería 75 kWh y carga 250 kW aproximadas, de Open EV Data: compruébalas. Factor 0,98 por el consumo WLTP de la DGT (131 Wh/km).");
+test("lo que rellena un grupo y de dónde sale: dato propio, aproximado de Open EV Data, calculado con el WLTP de esa versión o «escríbela tú»", () => {
+  const propio = datosDeGrupo(LISTA[0], P);
+  assert.deepEqual([propio.bateriaKwh, propio.cargaMaxKw, propio.consumoRef, propio.bateriaAprox], [72, 150, 180, false]);
+  assert.equal(propio.texto, "Datos propios revisados (2026-11-28): batería 72 kWh y carga 150 kW.");
+  assert.equal(propio.textoReferencia, "Sugerido: 180 Wh/km, contrastado con viajes reales.", "el C-HR+ de por defecto no es aproximado");
+  const e350 = datosDeGrupo(LISTA[1], P);
+  assert.equal(e350.consumoRef, 211);
+  assert.equal(e350.textoReferencia, "Sugerido para tu coche: 211 Wh/km, calculado con su consumo WLTP (aproximado).");
+  const aprox = datosDeGrupo(LISTA[5], P);
+  assert.equal(aprox.texto, "Batería 75 kWh y carga 250 kW aproximadas, de Open EV Data: compruébalas.");
+  assert.equal(aprox.consumoRef, 157, "Tesla Model Y: 1,20 × 131");
   // batería aproximada sin potencia de carga: la pide
-  const sinCarga = datosDeGrupo(LISTA[6]);
-  assert.deepEqual([sinCarga.bateriaKwh, sinCarga.cargaMaxKw], [78.1, null]);
-  assert.equal(sinCarga.texto, "Batería 78,1 kWh aproximadas, de Open EV Data: compruébalas. Potencia de carga sin dato: escríbela tú. Factor 1,12 por el consumo WLTP de la DGT (150 Wh/km).");
-  // sin batería ni carga (Tesla Model 3 ambiguo): las pide; el factor sí sale
-  const nada = datosDeGrupo(LISTA[2]);
-  assert.deepEqual([nada.bateriaKwh, nada.cargaMaxKw, nada.factor], [null, null, 0.99]);
-  assert.equal(nada.texto, "Batería y potencia de carga sin dato: escríbelas tú. Factor 0,99 por el consumo WLTP de la DGT (132 Wh/km).");
-  // sin consumo, sin factor
-  const sinWh = datosDeGrupo(LISTA[8]);
-  assert.equal(sinWh.factor, null);
-  assert.match(sinWh.texto, /Factor sin dato: escríbelo tú\.$/);
+  const sinCarga = datosDeGrupo(LISTA[6], P);
+  assert.deepEqual([sinCarga.bateriaKwh, sinCarga.cargaMaxKw, sinCarga.bateriaAprox], [78.1, null, false]);
+  assert.equal(sinCarga.texto, "Batería 78,1 kWh aproximadas, de Open EV Data: compruébalas. Potencia de carga sin dato: escríbela tú.");
+  // sin batería ni carga pero con autonomía y consumo WLTP (Tesla Model 3): se sugiere la de ESA versión, km × wh ÷ 1000 ÷ 1,20, y se dice que es aproximada
+  const nada = datosDeGrupo(LISTA[2], P);
+  assert.deepEqual([nada.bateriaKwh, nada.cargaMaxKw, nada.consumoRef, nada.bateriaAprox], [57, null, 158, true]);
+  assert.equal(nada.bateriaKwh, Math.round((515 * 132) / 1000 / 1.2));
+  assert.equal(nada.texto, "Batería aproximada de esta versión, calculada con su autonomía y su consumo WLTP: compruébala. Potencia de carga sin dato: escríbela tú.");
+  // otra versión del mismo modelo con otros km y wh: su propia batería (nunca la de la hermana)
+  assert.equal(datosDeGrupo(LISTA[4], P).bateriaKwh, Math.round((630 * 140) / 1000 / 1.2));
+  // sin consumo ni autonomía: sin batería sugerida, sin referencia
+  const sinWh = datosDeGrupo(LISTA[8], P);
+  assert.deepEqual([sinWh.bateriaKwh, sinWh.consumoRef, sinWh.bateriaAprox], [null, null, false]);
+  assert.equal(sinWh.texto, "Batería y potencia de carga sin dato: escríbelas tú.");
+  assert.equal(sinWh.textoReferencia, "Consumo de referencia sin dato: escríbelo tú.");
   assert.equal(sinWh.version, "61 kW");
+});
+
+test("regla de la batería: autonomía × consumo WLTP ÷ batería entre 0,98 y 1,30; true / false / null; la sugerida divide por 1,20", () => {
+  assert.deepEqual(COCIENTE_BATERIA, [0.98, 1.3]);
+  assert.equal(DIVISOR_BATERIA_SUGERIDA, 1.2);
+  const kia = { km: 435, wh: 150 };
+  assert.equal(bateriaCuadra(kia, 78), false, "435 km × 150 Wh/km = 65 kWh: con 78 kWh el cociente es 0,84");
+  assert.equal(bateriaCuadra(kia, 54), true);
+  assert.equal(bateriaCuadra(kia, 65.25 / 0.98), true, "límite inferior inclusivo");
+  assert.equal(bateriaCuadra(kia, 65.25 / 1.3), true, "límite superior inclusivo");
+  assert.equal(bateriaCuadra(kia, 65.25 / 1.31), false);
+  assert.equal(bateriaCuadra(kia, 65.25 / 0.97), false);
+  assert.equal(bateriaCuadra({ km: 595, wh: 153 }, 78), true);
+  assert.equal(bateriaCuadra({ km: 575, wh: 158 }, 78), true);
+  for (const g of [{ km: null, wh: 150 }, { km: 400 }, { km: 400, wh: 0 }, null, undefined]) assert.equal(bateriaCuadra(g, 60), null);
+  for (const b of [null, undefined, 0, -5, NaN, "60"]) assert.equal(bateriaCuadra(kia, b), null, String(b));
+  // la batería sugerida es de cada versión
+  assert.equal(bateriaSugerida(kia), 54);
+  assert.equal(bateriaSugerida({ km: 595, wh: 153 }), 76);
+  assert.equal(bateriaSugerida({ km: null, wh: 150 }), null);
+  assert.equal(bateriaSugerida({ km: 20, wh: 100 }), null, "por debajo de los límites de la ficha no se sugiere");
+  // el aviso de la página, con los números del grupo
+  assert.equal(avisoBateria(kia, 78), "Con esta batería no cuadra la autonomía WLTP de tu coche (435 km): compruébala.");
+  assert.equal(avisoBateria(kia, 54), null);
+  assert.equal(avisoBateria({ km: null, wh: 150 }, 78), null, "sin autonomía no se puede decir");
+});
+
+test("la regla sobre la lista real: todo grupo con batería cuadra; Kia EV3 de 595 y 575 km conserva 78 kWh, la de 435 km no tiene y se sugiere 54", () => {
+  const vs = leer("datos/vehiculos_es.json").vehiculos;
+  for (const v of vs) {
+    if (v.bateriaKwh == null) continue;
+    assert.notEqual(bateriaCuadra(v, v.bateriaKwh), false, `${idGrupo(v)}: ${v.bateriaKwh} kWh no cuadra con ${v.km} km × ${v.wh} Wh/km`);
+  }
+  const ev3 = vs.filter((v) => v.marca === "Kia" && v.modelo === "EV3");
+  const por = (km, wh) => ev3.find((v) => v.km === km && v.wh === wh);
+  assert.equal(por(595, 153).bateriaKwh, 78);
+  assert.equal(por(575, 158).bateriaKwh, 78);
+  const corta = por(435, 150);
+  assert.ok(corta, "el grupo de 435 km existe");
+  assert.deepEqual([corta.bateriaKwh, corta.cargaMaxKw, corta.origen], [undefined, undefined, undefined]);
+  assert.equal(Math.round((435 * 150) / 1000 / 1.2), 54);
+  const d = datosDeGrupo(corta, P);
+  assert.deepEqual([d.bateriaKwh, d.bateriaAprox], [54, true]);
+  // los de nombre propio y los completados con la cifra del fabricante no se tocan
+  for (const v of vs.filter((x) => x.origen === "propio")) assert.ok(v.bateriaKwh > 0 && v.cargaMaxKw > 0, idGrupo(v));
+});
+
+test("textos de la ficha: autonomía a 110 km/h, línea del consumo en kWh/100 km y aviso de la batería", () => {
+  assert.equal(textoAutonomiaReferencia(72, 180), "Autonomía a 110 km/h: 400 km (72 kWh ÷ 180 Wh/km).");
+  assert.equal(textoAutonomiaReferencia(56.5, 198), "Autonomía a 110 km/h: 285 km (56,5 kWh ÷ 198 Wh/km).");
+  for (const [b, r] of [[null, 180], [72, null], [72, 89], [72, NaN], [14, 180], [NaN, NaN]]) assert.equal(textoAutonomiaReferencia(b, r), null, `${b} ${r}`);
+  assert.equal(textoEstadoConsumo(211, "Sugerido para tu coche: 211 Wh/km, calculado con su consumo WLTP (aproximado)."), "Son 21,1 kWh/100 km. Sugerido para tu coche: 211 Wh/km, calculado con su consumo WLTP (aproximado).");
+  assert.equal(textoEstadoConsumo(180, null), "Son 18 kWh/100 km.");
+  assert.equal(textoEstadoConsumo(null, "Sugerido: 180 Wh/km, contrastado con viajes reales."), "Sugerido: 180 Wh/km, contrastado con viajes reales.");
+  assert.equal(textoEstadoConsumo(null, null), null);
+  // fuera de lo habitual (130 a 280) avisa, pero no es un límite
+  assert.equal(textoEstadoConsumo(300, null), "Son 30 kWh/100 km. Poco habitual: la mayoría de coches están entre 130 y 280 Wh/km. Compruébalo.");
+  assert.equal(textoEstadoConsumo(120, null), "Son 12 kWh/100 km. Poco habitual: la mayoría de coches están entre 130 y 280 Wh/km. Compruébalo.");
+  assert.equal(textoEstadoConsumo(130, null), "Son 13 kWh/100 km.");
+  assert.equal(textoEstadoConsumo(280, null), "Son 28 kWh/100 km.");
 });
 
 // ------------------------------------------------------------------------------------------------ «Mi coche no está», fichas de antes
@@ -163,7 +248,7 @@ test("lista cerrada: solo vale una ficha que lleva el id de un grupo del listado
   // ficha de antes: texto libre, sin año ni id (la ficha v1 con «Advance» o lo que fuera): no vale, hay que volver a elegir
   const vieja = leerCoche({ v: 1, marca: "Renault", modelo: "5", version: "Iconic", bateriaKwh: 52, factor: 1.1, cargaMaxKw: 100 }, P);
   assert.equal(hayFicha({ v: 1, marca: "Renault", modelo: "5", version: "Iconic" }), true, "tiene identidad, pero no es de la lista");
-  assert.deepEqual([vieja.anio, vieja.id, vieja.nombre, vieja.bateriaKwh, vieja.factor, vieja.cargaMaxKw], [null, null, "Renault 5 Iconic", 52, 1.1, 100]);
+  assert.deepEqual([vieja.anio, vieja.id, vieja.nombre, vieja.bateriaKwh, vieja.consumoRef, vieja.cargaMaxKw], [null, null, "Renault 5 Iconic", 52, 198, 100]);
   assert.equal(grupoDeFicha(indice, vieja), null);
   // un id que ya no está en el listado (p. ej. un coche de menos de 250 km que el corte quitó), o de otra marca y modelo
   assert.equal(grupoDeFicha(indice, { ...d, id: "dacia-spring-33-230-130" }), null);
@@ -200,10 +285,11 @@ test("datos reales: Toyota C-HR+ con sus dos versiones (4x2 y 4x4); Tesla Model 
   const m3 = real.versiones("Tesla", "Model 3");
   assert.ok(m3.length >= 10, `${m3.length}`);
   for (const v of m3) {
-    const d = datosDeGrupo(v.grupo);
-    assert.equal(d.bateriaKwh, null, "Open EV Data no da una sola batería para el Model 3");
-    assert.ok(d.factor > 0.5 && d.factor < 1.5);
-    assert.match(d.texto, /^Batería y potencia de carga sin dato: escríbelas tú\./);
+    const d = datosDeGrupo(v.grupo, P);
+    assert.equal(d.bateriaAprox, true, "Open EV Data no da una sola batería para el Model 3: se sugiere la de cada versión");
+    assert.equal(d.bateriaKwh, Math.round((v.grupo.km * v.grupo.wh) / 1000 / 1.2));
+    assert.ok(d.consumoRef > 120 && d.consumoRef < 220);
+    assert.match(d.texto, /^Batería aproximada de esta versión, calculada con su autonomía y su consumo WLTP: compruébala\./);
   }
   assert.ok(m3.some((v) => v.grupo.anios.length > 1), "el año se elige de los años de matriculación del grupo");
   // la lista es de eléctricos de batería matriculados desde 2020: 2020 a 2026
@@ -278,7 +364,7 @@ test("la página: selectores Marca → Modelo → Versión → Año sin modo man
 
 test("app.js: el listado se carga al abrir la página; sin listado la app no se puede usar (aviso y sin formulario); las fichas guardadas valen solo si son de un grupo de la lista", () => {
   const app = readFileSync(join(raiz, "js", "app.js"), "utf8");
-  assert.match(app, /fetch\("datos\/vehiculos_es\.json"\)/);
+  assert.match(app, /fetch\("datos\/vehiculos_es\.json", \{ cache: "no-cache" \}\)/);
   assert.match(app, /No se pudo cargar la lista de coches\. Recarga la página\./);
   assert.match(app, /estadoFicha = ok \? "lista" : "fallo"/);
   assert.match(app, /hayCocheGuardado = ok && hayFicha\(guardada\) && grupoGuardado !== null/);
@@ -327,10 +413,12 @@ test("acabados de un grupo: lista cerrada; sin lista no hay campo; un acabado qu
   assert.equal(acabadoVigente(e250, undefined), "");
 });
 
-test("un grupo con la WLTP completada por el fabricante lo dice en la línea de origen (consumo «del fabricante», no «de la DGT»)", () => {
+test("un grupo con la WLTP completada por el fabricante: su consumo de referencia sale de esa cifra y su batería sugerida, de esa autonomía y ese consumo", () => {
   const g = G("Marca", "Modelo", 200, 487, 195, { fuenteWltp: "https://fabricante.example/ficha" });
-  assert.equal(datosDeGrupo(g).texto, "Batería y potencia de carga sin dato: escríbelas tú. Factor 1,46 por el consumo WLTP del fabricante (195 Wh/km).");
-  assert.match(datosDeGrupo(LISTA[2]).texto, /consumo WLTP de la DGT/);
+  const d = datosDeGrupo(g, P);
+  assert.equal(d.consumoRef, 234, "1,20 × 195");
+  assert.equal(d.bateriaKwh, Math.round((487 * 195) / 1000 / 1.2));
+  assert.equal(d.textoReferencia, "Sugerido para tu coche: 234 Wh/km, calculado con su consumo WLTP (aproximado).");
 });
 
 test("«Continuar» sin elegir coche: la línea dice «Coche similar al Toyota C-HR+ Advance» y se calcula con la ficha por defecto (el C-HR+)", async () => {

@@ -2,22 +2,22 @@
 // El cálculo está en calculo.js y los textos en vista.js; aquí solo hay DOM.
 // Privacidad: Photon solo mientras se escribe (con pausa y cancelación), Nominatim solo con «Buscar» o Intro y con
 // «Ver su dirección»; marcar o arrastrar la chincheta no llama a ningún buscador.
-import { PREFIJO, PAGOS, PAGO_DEFECTO, POTENCIAS_MIN, POTENCIA_MIN_KW } from "./contrato.js";
-import { parametros, CRUCERO_SIN_MARGEN } from "./motor.js";
+import { PREFIJO, PAGOS, PAGO_DEFECTO, POTENCIAS_MIN, POTENCIA_MIN_KW, TOMAS_MIN, TOMAS_MIN_DEFECTO, NIVELES_PARADAS, NIVEL_PARADAS_DEFECTO } from "./contrato.js";
+import { parametros } from "./motor.js";
 import { instanteMadrid, partesMadrid } from "./meteo.js";
 import { calcularViaje, cargarDatosCarga, planificarViaje, cambiarParadaViaje, alternativasViaje } from "./calculo.js";
 import { sugerir, buscar, describir, favoritos, filtrarFavoritos } from "./lugares.js";
 import { crearMapa, mostrarRuta } from "./mapa.js";
 import { MAX_POR } from "./ruta.js";
 import { navegacionDelTrayecto, urlGoogleMaps } from "./navegacion.js";
-import { guardadoDeFormulario, leerGuardado, puntosPorDelFormulario, indiceHuecoPor, lugarDeFavorito, nombreDeFavorito } from "./formulario.js";
+import { CAMPOS_FORMULARIO, atajoPulsado, superaLimite, guardadoDeFormulario, leerGuardado, puntosPorDelFormulario, indiceHuecoPor, lugarDeFavorito, nombreDeFavorito } from "./formulario.js";
 import { graficoSvg } from "./grafico.js";
-import { CLAVE_COCHE, leerCoche, hayFicha, guardadoDeCoche, validarCoche, aplicarCoche, cocheDefecto, AJUSTES, AJUSTE_DEFECTO, ajusteValido, factorUsado } from "./coche.js";
-import { indexarVehiculos, datosDeGrupo, grupoDeFicha, acabadosDeGrupo, acabadoVigente, conFactorDeLista } from "./coches.js";
+import { CLAVE_COCHE, leerCoche, hayFicha, guardadoDeCoche, validarCoche, aplicarCoche, cocheDefecto, factorDeCoche } from "./coche.js";
+import { indexarVehiculos, datosDeGrupo, grupoDeFicha, acabadosDeGrupo, acabadoVigente, conReferenciaDeLista, textoAutonomiaReferencia, avisoBateria, textoEstadoConsumo } from "./coches.js";
 const SIN_FAVORITOS = "Todavía sin definir favoritos.";
 import {
-  textosTrayecto, tablaDetalle, definicionVeredicto, lineaPeso, leerNumero, numero, numeroCorto, lineaCoche, LINEA_SIN_COCHE, textoCoche, correoCoche, NB, NOMBRE_TRAYECTO,
-  tituloTrayecto, textosPlan, textoAlternativa, PAGOS_TEXTO, NOTA_PLAN, NOTA_CENSO, NOTA_DIRECTO, AVISO_SIN_CENSO, usaCenso, correoCargador, TEXTO_INFORMAR,
+  textosTrayecto, tablaDetalle, definicionVeredicto, notaTiempo, lineaPeso, leerNumero, numero, numeroCorto, lineaCoche, LINEA_SIN_COCHE, textoCoche, correoCoche, NB, NOMBRE_TRAYECTO,
+  tituloTrayecto, textosPlan, textoAlternativa, PAGOS_TEXTO, PARADAS_TEXTO, AYUDA_PARADAS, NOTA_PLAN, NOTA_CENSO, NOTA_DIRECTO, AVISO_SIN_CENSO, usaCenso, notaPrecioVariable, correoCargador, TEXTO_INFORMAR,
 } from "./vista.js";
 
 const CLAVE_FORMULARIO = `${PREFIJO}formulario:v1`;
@@ -413,13 +413,13 @@ function leyenda() {
   const rayita = (color, dash) => `<svg width="24" height="8" aria-hidden="true"><line x1="0" y1="4" x2="24" y2="4" stroke="${color}" stroke-width="3"${dash ? ` stroke-dasharray="${dash}"` : ""}/></svg>`;
   const ul = h("ul", { class: "leyenda" });
   ul.innerHTML = `<li>${rayita("#1B7A45")}Tiempo previsto</li>`
-    + `<li>${rayita("#C2410C", "5 3")}Con más frío y viento (−5 °C, +10 km/h de cara)</li>`
+    + `<li>${rayita("#C2410C", "5 3")}Con más frío y viento desfavorable (−5 °C, +10 km/h de cara)</li>`
     + `<li><svg width="14" height="10" aria-hidden="true"><rect width="14" height="10" fill="#E4E4DE"/></svg>Altitud</li>`;
   return ul;
 }
 
-function tarjeta(t, minimo) {
-  const x = textosTrayecto(t, { minimo });
+function tarjeta(t, minimo, socVuelta = null) {
+  const x = textosTrayecto(t, { minimo, socVuelta });
   return h("article", { class: `trayecto v-${x.veredicto}`, "aria-label": x.titulo },
     h("h3", { class: "t-titulo" }, x.titulo),
     h("p", { class: "t-distancia" }, x.distanciaTiempo),
@@ -429,10 +429,13 @@ function tarjeta(t, minimo) {
     x.secundaria ? h("p", { class: "t-secundaria" }, x.secundaria) : null,
     x.hueco ? h("p", { class: "t-hueco" }, x.hueco) : null,
     x.explicacion ? h("p", { class: "t-explicacion" }, x.explicacion) : null,
+    x.nota ? h("p", { class: "ayuda t-nota" }, x.nota) : null,
     x.palancas.length ? [
       h("p", { class: "t-palancas-titulo" }, "Para llegar con más margen"),
       h("ul", { class: "t-palancas" }, x.palancas.map((p) => h("li", {}, p))),
     ] : null,
+    x.meteorologia ? h("p", { class: "t-desglose" }, x.meteorologia) : null,
+    x.porQue ? h("p", { class: "t-desglose" }, x.porQue) : null,
     h("p", { class: "t-fuente" }, x.fuente));
 }
 
@@ -454,7 +457,7 @@ function tablaHtml(viaje) {
       h("table", {},
         h("thead", {}, h("tr", {}, h("th", { scope: "col" }, h("span", { class: "solo-lectores" }, "Dato")), tabla.columnas.map((c) => h("th", { scope: "col" }, c)))),
         h("tbody", {}, tabla.filas.map((f) => h("tr", {}, h("th", { scope: "row" }, f.etiqueta), f.celdas.map((c, i) => h("td", { class: c.alerta ? "alerta" : "", "data-etiqueta": tabla.columnas[i] }, c.texto))))))),
-    h("div", { class: "definicion" }, definicionVeredicto().map((p) => h("p", {}, p))));
+    h("div", { class: "definicion" }, [...definicionVeredicto(), notaTiempo(viaje.trayectos)].filter(Boolean).map((p) => h("p", {}, p))));
 }
 
 // ------------------------------------------------------------------------------------------------ aplicación
@@ -483,13 +486,30 @@ async function iniciar() {
   const selectPotencia = h("select", { id: "potencia-min", "aria-describedby": "ayuda-potencia-min" },
     POTENCIAS_MIN.map((kw) => h("option", { value: String(kw) }, kw === POTENCIA_MIN_KW ? `${kw} kW (todos)` : `${kw} kW o más`)));
   selectPotencia.value = String(POTENCIA_MIN_KW);
+  // «Cargadores en el sitio» (usuario, 11-dic): 2 o más por defecto; con un solo cargador, si está ocupado o averiado no hay alternativa. Se guarda con el formulario como la potencia mínima
+  const selectTomas = h("select", { id: "tomas-min", "aria-describedby": "ayuda-tomas-min" },
+    TOMAS_MIN.map((n) => h("option", { value: String(n) }, n === 1 ? "1 o más (todos)" : `${n} o más`)));
+  selectTomas.value = String(TOMAS_MIN_DEFECTO);
+  // «Paradas» (usuario, 11-dic): cuánto pesa tener menos paradas al ELEGIR entre planes; «Equilibrado» (cada parada cuenta 20 min) por defecto. Se guarda con el formulario
+  const selectParadas = h("select", { id: "menos-paradas", "aria-describedby": "ayuda-menos-paradas" },
+    NIVELES_PARADAS.map((n) => h("option", { value: n }, PARADAS_TEXTO[n])));
+  selectParadas.value = NIVEL_PARADAS_DEFECTO;
   const contenidoPlan = h("div", { class: "plan-contenido" });
   // Bajo «Calculado con el tiempo previsto.»: solo cuando el plan usa estaciones del censo oficial (sin revisar)
   const notaCenso = h("p", { class: "ayuda nota-censo", hidden: true }, NOTA_CENSO);
   const notaDirecto = h("p", { class: "ayuda nota-censo", hidden: true }, NOTA_DIRECTO);
+  // Idem con un precio variable (Zunder) en alguna parada o en alguna alternativa ya abierta con «Cambiar»; el operador sale de los datos
+  const notaVariable = h("p", { class: "ayuda nota-censo", hidden: true });
+  let alternativasVistas = []; // las alternativas listadas desde el último pintado del plan
+  function pintarNotaVariable() {
+    const paradas = estadoPlan && viajeActual ? viajeActual.trayectos.flatMap((t) => estadoPlan[t.id]?.paradas ?? []) : [];
+    const nota = notaPrecioVariable([...paradas, ...alternativasVistas]);
+    notaVariable.textContent = nota ?? "";
+    notaVariable.hidden = nota === null;
+  }
   // «Contar cómo funciona este cargador»: abre el correo con los datos del cargador (y nada del viaje)
   // (con el nombre del coche y su potencia máxima de carga de «Mi coche» en la línea «modelo de coche»; nada más del usuario)
-  const enlaceInforme = (cargador, precio, aprox) => h("a", { class: "informar", href: correoCargador({ cargador, precio, pago: estadoPlan?.pago ?? selectPago.value, aprox, coche: sinCoche ? undefined : coche }), rel: "noopener" }, TEXTO_INFORMAR);
+  const enlaceInforme = (cargador, precio, aprox, franja, rango) => h("a", { class: "informar", href: correoCargador({ cargador, precio, pago: estadoPlan?.pago ?? selectPago.value, franja, rango, aprox, coche: sinCoche ? undefined : coche }), rel: "noopener" }, TEXTO_INFORMAR);
   const panelPlan = h("div", { id: "panel-plan", class: "plan-panel", hidden: true },
     h("div", { class: "campo campo-pago" },
       h("label", { for: "pago" }, "Cómo pagas"), selectPago,
@@ -497,12 +517,18 @@ async function iniciar() {
     h("div", { class: "campo campo-pago" },
       h("label", { for: "potencia-min" }, "Potencia mínima del cargador"), selectPotencia,
       h("p", { class: "ayuda", id: "ayuda-potencia-min" }, "Solo se proponen cargadores de al menos esta potencia. Por encima de la carga rápida máxima de tu coche no cargas más rápido, y hay menos donde elegir.")),
+    h("div", { class: "campo campo-pago" },
+      h("label", { for: "tomas-min" }, "Cargadores en el sitio"), selectTomas,
+      h("p", { class: "ayuda", id: "ayuda-tomas-min" }, "Un sitio con un solo cargador te deja sin alternativa si está ocupado o averiado.")),
+    h("div", { class: "campo campo-pago" },
+      h("label", { for: "menos-paradas" }, "Paradas"), selectParadas,
+      h("p", { class: "ayuda", id: "ayuda-menos-paradas" }, AYUDA_PARADAS)),
     contenidoPlan,
     h("p", { class: "ayuda nota-plan" }, NOTA_PLAN),
-    notaCenso, notaDirecto);
+    notaCenso, notaDirecto, notaVariable);
   const botonPlan = h("button", { type: "button", class: "boton-oscuro", "aria-expanded": "false", "aria-controls": "panel-plan", onclick: () => alternarPlan() }, "Planificar la carga");
   const zonaPlan = h("section", { class: "plan", "aria-label": "Planificar la carga" }, botonPlan, panelPlan);
-  let estadoPlan = null;      // { pago, ida, vuelta } de planificarViaje
+  let estadoPlan = null;      // { pago, potenciaMin, tomasMin, menosParadas, ida, vuelta } de planificarViaje
   let datosCarga = null;      // promesa de { cargadores, curva }
   let mapaIdaActual = null;   // el mapa de la ida del resultado actual (o null si no lo hay)
 
@@ -514,10 +540,12 @@ async function iniciar() {
     contenidoPlan.replaceChildren();
     notaCenso.hidden = true;
     notaDirecto.hidden = true;
+    alternativasVistas = [];
+    notaVariable.hidden = true;
   }
 
   const leerJson = async (ruta) => {
-    const r = await fetch(ruta);
+    const r = await fetch(ruta, { cache: "no-cache" }); // los datos cambian entre versiones: siempre se pregunta al servidor si hay otros
     if (!r.ok) throw new Error(String(r.status));
     return r.json();
   };
@@ -542,7 +570,7 @@ async function iniciar() {
     try {
       const datos = await datosDelPlan();
       if (viaje !== viajeActual || panelPlan.hidden) return;
-      estadoPlan = planificarViaje(viaje, datos, { pago: selectPago.value, potenciaMin: Number(selectPotencia.value) });
+      estadoPlan = planificarViaje(viaje, datos, { pago: selectPago.value, potenciaMin: Number(selectPotencia.value), tomasMin: Number(selectTomas.value), menosParadas: selectParadas.value });
       pintarPlan();
     } catch (e) {
       if (viaje !== viajeActual) return;
@@ -567,9 +595,11 @@ async function iniciar() {
     if (abierta || caja.dataset.listo) return;
     caja.dataset.listo = "1";
     const alts = alternativasViaje(viajeActual, estadoPlan, t.id, i, await datosDelPlan());
+    alternativasVistas.push(...alts);
+    pintarNotaVariable();
     caja.replaceChildren(...(alts.length
       ? [h("p", { class: "ayuda" }, "Otro cargador para esta parada:"),
-        h("ul", { class: "alternativas" }, alts.map((a) => h("li", {}, h("button", { type: "button", class: "alternativa", onclick: () => cambiarDe(t, i, a.id) }, textoAlternativa(a)), enlaceInforme(a.cargador, a.precio, a.precioAprox))))]
+        h("ul", { class: "alternativas" }, alts.map((a) => h("li", {}, h("button", { type: "button", class: "alternativa", onclick: () => cambiarDe(t, i, a.id) }, textoAlternativa(a)), enlaceInforme(a.cargador, a.precio, a.precioAprox, a.precioFranja, a.precioRango))))]
       : [h("p", { class: "ayuda" }, "No hay otro cargador rápido que sirva para esta parada.")]));
   }
 
@@ -587,8 +617,10 @@ async function iniciar() {
     if (!estadoPlan || !viajeActual) return;
     notaCenso.hidden = !viajeActual.trayectos.some((t) => usaCenso(estadoPlan[t.id]));
     notaDirecto.hidden = estadoPlan.pago !== "directo";
+    alternativasVistas = []; // las cajas de alternativas se rehacen con cada pintado
+    pintarNotaVariable();
     contenidoPlan.replaceChildren(...(estadoPlan.sinCenso ? [h("p", { class: "ayuda plan-aviso" }, AVISO_SIN_CENSO)] : []), ...viajeActual.trayectos.map((t) => {
-      const x = textosPlan(estadoPlan[t.id], { pago: estadoPlan.pago, id: t.id, kmTotal: t.km, potenciaMin: estadoPlan.potenciaMin });
+      const x = textosPlan(estadoPlan[t.id], { pago: estadoPlan.pago, id: t.id, kmTotal: t.km, potenciaMin: estadoPlan.potenciaMin, tomasMin: estadoPlan.tomasMin });
       return h("section", { class: "plan-trayecto", "aria-label": tituloTrayecto(t) },
         h("h4", {}, tituloTrayecto(t)),
         x.mensaje ? h("p", { class: "plan-mensaje" }, x.mensaje) : null,
@@ -602,7 +634,7 @@ async function iniciar() {
           return h("li", { class: "parada" },
             h("div", { class: "parada-fila" },
               h("p", { class: "parada-texto" }, p.prefijo, h("strong", {}, p.nombre), ` (${p.operador}) · ${p.detalle}`), boton),
-            enlaceInforme(estadoPlan[t.id].paradas[i].cargador, estadoPlan[t.id].paradas[i].precio, estadoPlan[t.id].paradas[i].precioAprox),
+            enlaceInforme(estadoPlan[t.id].paradas[i].cargador, estadoPlan[t.id].paradas[i].precio, estadoPlan[t.id].paradas[i].precioAprox, estadoPlan[t.id].paradas[i].precioFranja, estadoPlan[t.id].paradas[i].precioRango),
             caja);
         })) : null,
         x.totales ? h("p", { class: "plan-totales" }, x.totales) : null,
@@ -706,7 +738,7 @@ async function iniciar() {
 
   // ---- parámetros del coche
   try {
-    const r = await fetch("datos/vehiculo.json");
+    const r = await fetch("datos/vehiculo.json", { cache: "no-cache" });
     if (!r.ok) throw new Error(String(r.status));
     P = parametros(await r.json());
   } catch {
@@ -714,7 +746,7 @@ async function iniciar() {
     btnCalcular.disabled = true;
   }
 
-  // ---- «Mi coche»: la ficha (Marca → Modelo → Año → Versión, batería disponible, factor de consumo, carga rápida máxima) se guarda en el dispositivo.
+  // ---- «Mi coche»: la ficha (Marca → Modelo → Año → Versión, batería disponible, consumo de referencia, carga rápida máxima) se guarda en el dispositivo.
   // Lista cerrada (usuario, 28-nov): el coche se elige del listado de eléctricos de batería matriculados en España desde 2020 con al menos 250 km WLTP
   // (datos/vehiculos_es.json, que se carga al abrir la página). Quien no está en el listado no puede usar la app: «Mi coche no está» solo explica eso y
   // ofrece «Proponer un coche que falta» (mailto). Una ficha guardada que no corresponde a un grupo del listado (las viejas de texto libre, un grupo que ya no
@@ -734,30 +766,39 @@ async function iniciar() {
   const botonNoEsta = $("#coche-no-esta");
   const avisoNoEsta = $("#coche-falta");
   const seleccion = { marca: $("#coche-sel-marca"), modelo: $("#coche-sel-modelo"), anio: $("#coche-sel-anio"), version: $("#coche-sel-version") };
-  const numeros = { bateria: $("#coche-bateria"), factor: $("#coche-factor"), carga: $("#coche-carga") };
+  const numeros = { bateria: $("#coche-bateria"), consumo: $("#coche-consumo"), carga: $("#coche-carga") };
   // Acabado: lista cerrada de la versión elegida (viene en la fila del listado, de la lista propia); sin acabados en la versión, el campo no aparece. Solo para reconocer el coche: no entra en ningún cálculo
   const acabado = $("#coche-acabado");
   const campoAcabado = $("#coche-acabado-campo");
-  // Ajuste por la experiencia (usuario, 28-nov): ×0,75 a ×1,25 en saltos de 0,05, ×1 por defecto; el factor del coche es de solo lectura y el cálculo usa factor × ajuste
-  const ajusteSel = $("#coche-ajuste");
-  const textoFactorUsado = $("#coche-factor-usado");
-  const etiquetaAjuste = (a) => (a === AJUSTE_DEFECTO ? "×1 (sin ajuste)" : `×${a.toFixed(2).replace(".", ",")}`);
-  ajusteSel.replaceChildren(...AJUSTES.map((a) => h("option", { value: String(a) }, etiquetaAjuste(a))));
-  const ajusteElegido = () => ajusteValido(Number(ajusteSel.value)) ?? AJUSTE_DEFECTO;
-  /** «Factor usado: 1,17 × 0,95 = 1,11», solo si hay ajuste (con ×1 el factor usado es el del coche). */
-  function pintarFactorUsado() {
-    const f = leerNumero(numeros.factor.value), a = ajusteElegido();
-    textoFactorUsado.hidden = !(a !== AJUSTE_DEFECTO && Number.isFinite(f));
-    if (!textoFactorUsado.hidden) textoFactorUsado.textContent = `Factor usado: ${numeroCorto(f)} × ${numeroCorto(a)} = ${numeroCorto(factorUsado({ factor: f, ajuste: a }))}`;
+  // Consumo de referencia (usuario, 11-dic): Wh/km a 110 km/h constantes, en llano, a 23 °C y sin viento; editable. La lista sugiere uno para cada versión (datosDeGrupo) y «Volver al sugerido»
+  // lo recupera; escrito a mano, la ficha lo guarda como propio (`consumoRefPropio`) y la lista deja de pisarlo. La batería, la autonomía a 110 km/h y el aviso de una batería que no cuadra se pintan en vivo.
+  const consumoSugerido = $("#coche-consumo-sugerido");
+  const estadoConsumo = $("#coche-consumo-estado");
+  const lineaAutonomia = $("#coche-autonomia");
+  const avisoBat = $("#coche-bateria-aviso");
+  function pintarEstadoNumeros() {
+    const g = grupoElegido();
+    const d = g ? datosDeGrupo(g, P) : null;
+    const ref = leerNumero(numeros.consumo.value), bat = leerNumero(numeros.bateria.value);
+    const estado = textoEstadoConsumo(ref, d?.textoReferencia ?? null);
+    estadoConsumo.hidden = !estado;
+    estadoConsumo.textContent = estado ?? "";
+    consumoSugerido.hidden = !(d?.consumoRef != null && ref !== d.consumoRef);
+    const autonomia = textoAutonomiaReferencia(bat, ref);
+    lineaAutonomia.hidden = !autonomia;
+    lineaAutonomia.textContent = autonomia ?? "";
+    // la regla de la batería es de cada versión (su autonomía y su consumo WLTP): el aviso no impide guardar
+    const aviso = g && Number.isFinite(bat) ? avisoBateria(g, bat) : null;
+    avisoBat.hidden = !aviso;
+    avisoBat.textContent = aviso ?? "";
   }
-  const ponerAjuste = (a) => { ajusteSel.value = String(ajusteValido(a) ?? AJUSTE_DEFECTO); pintarFactorUsado(); };
   $("#coche-falta-enlace").href = correoCoche();
   let hayCocheGuardado = false;
   let vehiculos = null;        // índice del listado; null mientras no ha cargado (o si no cargó)
   let estadoFicha = "cargando"; // "cargando" | "lista" | "fallo" (el listado no cargó: la app no se puede usar)
   let versionesDelModelo = []; // opciones del selector de versión (las del año elegido): [{ id, etiqueta, etiquetaAnios, grupo }]
 
-  const todosLosCampos = () => [...Object.values(seleccion), ...Object.values(numeros), acabado, ajusteSel];
+  const todosLosCampos = () => [...Object.values(seleccion), ...Object.values(numeros), acabado];
   const rellenarSelect = (el, opciones, textoVacio, valor = "") => {
     el.replaceChildren(h("option", { value: "" }, textoVacio), ...opciones.map(([v, t]) => h("option", { value: v }, t)));
     el.disabled = opciones.length === 0;
@@ -795,20 +836,20 @@ async function iniciar() {
     rellenarSelect(acabado, acabados.map((a) => [a, a]), "Sin indicar", acabadoElegido);
   }
 
-  // ¿Los tres números de la ficha son los del grupo? (al abrir la ficha, para decir de dónde salen solo si es verdad)
+  // ¿La batería y la carga de la ficha son las del grupo? (al abrir la ficha, para decir de dónde salen solo si es verdad; el consumo de referencia tiene su propia línea)
   function numerosSonDe(d) {
     const igual = (campo, x) => x == null || leerNumero(numeros[campo].value) === x;
-    return igual("bateria", d.bateriaKwh) && igual("carga", d.cargaMaxKw) && igual("factor", d.factor);
+    return igual("bateria", d.bateriaKwh) && igual("carga", d.cargaMaxKw);
   }
   function decirOrigen(g, { rellenar }) {
-    const d = datosDeGrupo(g);
+    const d = datosDeGrupo(g, P);
     if (rellenar) {
       // lo que el grupo no trae queda vacío: lo escribe el usuario (no se arrastra el dato del coche anterior)
       numeros.bateria.value = d.bateriaKwh != null ? numeroCorto(d.bateriaKwh) : "";
       numeros.carga.value = d.cargaMaxKw != null ? numeroCorto(d.cargaMaxKw) : "";
-      numeros.factor.value = d.factor != null ? numeroCorto(d.factor) : "";
-      pintarFactorUsado();
+      numeros.consumo.value = d.consumoRef != null ? numeroCorto(d.consumoRef) : "";
     }
+    pintarEstadoNumeros();
     const ver = rellenar || numerosSonDe(d);
     origenCoche.hidden = !ver;
     if (ver) origenCoche.textContent = d.texto;
@@ -834,16 +875,16 @@ async function iniciar() {
     for (const el of todosLosCampos()) el.removeAttribute("aria-invalid");
   }
   function limpiarErrores() { quitarErrores(); decirNoEsta(false); }
-  // sin versión elegida los números quedan vacíos y el ajuste vuelve a ×1
-  const vaciarNumeros = () => { for (const el of Object.values(numeros)) el.value = ""; ponerAjuste(AJUSTE_DEFECTO); };
+  // sin versión elegida los números quedan vacíos
+  const vaciarNumeros = () => { for (const el of Object.values(numeros)) el.value = ""; pintarEstadoNumeros(); };
 
   function ponerFicha(c) {
     numeros.bateria.value = numeroCorto(c.bateriaKwh);
-    numeros.factor.value = numeroCorto(c.factor);
+    numeros.consumo.value = numeroCorto(c.consumoRef);
     numeros.carga.value = numeroCorto(c.cargaMaxKw);
-    ponerAjuste(c.ajuste);
     limpiarErrores();
     ponerIdentidad(c);
+    pintarEstadoNumeros();
   }
   /** La ficha de la primera vez (o sin ficha válida): nada elegido, Modelo, Versión y Año desactivados, y los números vacíos hasta elegir la versión. */
   function ponerFichaVacia() {
@@ -854,7 +895,7 @@ async function iniciar() {
   }
 
   function asegurarVehiculos() {
-    return fetch("datos/vehiculos_es.json")
+    return fetch("datos/vehiculos_es.json", { cache: "no-cache" })
       .then((r) => { if (!r.ok) throw new Error(String(r.status)); return r.json(); })
       .then((j) => { const idx = indexarVehiculos(j.vehiculos, { anioFinal: Number(String(j.datosHasta ?? "").slice(0, 4)) || null, idsFusionados: j.idsFusionados ?? {} }); if (!idx.marcas().length) throw new Error("lista vacía"); vehiculos = idx; return true; })
       .catch(() => false);
@@ -890,8 +931,8 @@ async function iniciar() {
       else if (hayCocheGuardado && coche.acabado && acabadoVigente(grupoGuardado, coche.acabado) === "") { const { acabado: _viejo, ...sinAcabado } = coche; coche = sinAcabado; }
       // «Continuar» de una visita anterior: sin ficha, se sigue con la de por defecto
       sinCoche = ok && !hayCocheGuardado && leerAlmacen(CLAVE_SIN_COCHE) === true;
-      // el factor del coche se recalcula desde la lista; una ficha de antes (factor escrito a mano) pasa a factor del coche × ajuste
-      if (hayCocheGuardado) coche = conFactorDeLista(coche, guardada, grupoGuardado);
+      // el consumo de referencia: el propio del usuario se respeta; si no, sigue lo que sugiere la lista (y una ficha de antes, con factor y ajuste, se convierte)
+      if (hayCocheGuardado) coche = conReferenciaDeLista(coche, guardada, grupoGuardado, P);
       aplicarEstado();
       if (hayCocheGuardado || !ok) ponerFicha(coche); else ponerFichaVacia();
       mostrarFicha(!puedeCalcular());
@@ -901,25 +942,34 @@ async function iniciar() {
   }
 
   // Selectores encadenados: cada cambio vacía lo que depende de él; al elegir la versión se rellenan los tres números (y el año si solo hay uno)
-  for (const el of [...Object.values(seleccion), acabado, ajusteSel, ...Object.values(numeros)]) el.addEventListener(el.tagName === "SELECT" ? "change" : "input", quitarErrores);
-  ajusteSel.addEventListener("change", pintarFactorUsado);
-  // (sin versión elegida los números quedan vacíos y el ajuste vuelve a ×1: no se arrastra el dato del coche anterior)
+  for (const el of [...Object.values(seleccion), acabado, ...Object.values(numeros)]) el.addEventListener(el.tagName === "SELECT" ? "change" : "input", quitarErrores);
+  // (sin versión elegida los números quedan vacíos: no se arrastra el dato del coche anterior)
   seleccion.marca.addEventListener("change", () => { poblarCadena({ marca: seleccion.marca.value }); vaciarNumeros(); origenCoche.hidden = true; });
   seleccion.modelo.addEventListener("change", () => { poblarCadena({ marca: seleccion.marca.value, modelo: seleccion.modelo.value }); vaciarNumeros(); origenCoche.hidden = true; });
-  // otro año del mismo modelo: si la versión elegida también se vende ese año, se queda (con sus números, su ajuste y su acabado); si no, hay que elegir otra
+  // otro año del mismo modelo: si la versión elegida también se vende ese año, se queda (con sus números y su acabado); si no, hay que elegir otra
   seleccion.anio.addEventListener("change", () => {
     poblarCadena({ marca: seleccion.marca.value, modelo: seleccion.modelo.value, anio: seleccion.anio.value, id: seleccion.version.value, acabado: acabado.value });
     if (!grupoElegido()) { vaciarNumeros(); origenCoche.hidden = true; }
   });
-  // otra versión = otro coche: se rellenan los números y el ajuste vuelve a ×1
+  // otra versión = otro coche: se rellenan los números, con el consumo de referencia que sugiere la lista para esa versión
   seleccion.version.addEventListener("change", () => {
     poblarCadena({ marca: seleccion.marca.value, modelo: seleccion.modelo.value, anio: seleccion.anio.value, id: seleccion.version.value });
     const g = grupoElegido();
-    ponerAjuste(AJUSTE_DEFECTO);
     if (g) decirOrigen(g, { rellenar: true }); else { vaciarNumeros(); origenCoche.hidden = true; }
   });
-  // un número escrito a mano ya no es «de la lista»
-  for (const k of Object.keys(numeros)) numeros[k].addEventListener("input", () => { origenCoche.hidden = true; });
+  // la batería o la carga escritas a mano ya no son «de la lista»; las líneas en vivo (consumo, autonomía, aviso de la batería) se repintan con cualquier número
+  for (const k of ["bateria", "carga"]) numeros[k].addEventListener("input", () => { origenCoche.hidden = true; });
+  for (const k of Object.keys(numeros)) numeros[k].addEventListener("input", pintarEstadoNumeros);
+  // «Volver al sugerido»: el consumo de referencia que la lista da a esta versión (la ficha deja de ser «propia» al guardar)
+  consumoSugerido.addEventListener("click", () => {
+    const g = grupoElegido();
+    const d = g ? datosDeGrupo(g, P) : null;
+    if (d?.consumoRef == null) return;
+    numeros.consumo.value = numeroCorto(d.consumoRef);
+    quitarErrores();
+    pintarEstadoNumeros();
+    numeros.consumo.focus();
+  });
 
   // «Mi coche no está»: no abre ningún modo manual; dice que la calculadora no está disponible para ese coche y ofrece proponerlo
   botonNoEsta.addEventListener("click", () => decirNoEsta(avisoNoEsta.hidden));
@@ -943,24 +993,28 @@ async function iniciar() {
     const g = grupoElegido();
     const datos = {
       marca: seleccion.marca.value, modelo: seleccion.modelo.value, version: g ? versionesDelModelo.find((v) => v.id === g.id).etiqueta : "",
-      anio: seleccion.anio.value ? Number(seleccion.anio.value) : null, id: g ? g.id : null, acabado: g ? acabadoVigente(g, acabado.value) : "", ajuste: ajusteElegido(),
+      anio: seleccion.anio.value ? Number(seleccion.anio.value) : null, id: g ? g.id : null, acabado: g ? acabadoVigente(g, acabado.value) : "",
     };
+    // el consumo de referencia es del usuario («propio») si no es el que sugiere la lista para esta versión (sin sugerencia, siempre)
+    const sugerido = g ? datosDeGrupo(g, P).consumoRef : null;
+    const referencia = leerNumero(numeros.consumo.value);
     const erroresExtra = seleccion.anio.value ? [] : [{ campo: "anio", texto: "Año: elige el año de matriculación." }];
     const { coche: nuevo, errores: errs } = validarCoche({
       ...datos,
       bateriaKwh: leerNumero(numeros.bateria.value) ?? Number.NaN,
-      factor: leerNumero(numeros.factor.value) ?? Number.NaN,
+      consumoRef: referencia ?? Number.NaN,
+      consumoRefPropio: sugerido == null || Math.round(referencia) !== sugerido,
       cargaMaxKw: leerNumero(numeros.carga.value) ?? Number.NaN,
     });
     // Marca → Modelo → Versión → Año, y luego los números (el orden de la pantalla)
-    const orden = ["marca", "modelo", "anio", "version", "acabado", "bateria", "carga", "factor", "ajuste"];
+    const orden = ["marca", "modelo", "anio", "version", "acabado", "bateria", "carga", "consumo"];
     // los tres selectores sin elegir dicen «elige…» (no «obligatoria»)
     const ELIGE = { marca: "Marca: elige la marca.", modelo: "Modelo: elige el modelo.", version: "Versión: elige la versión." };
     const errores = [...errs, ...erroresExtra.filter((e) => !errs.some((x) => x.campo === e.campo))]
       .map((e) => (ELIGE[e.campo] && !seleccion[e.campo].value ? { ...e, texto: ELIGE[e.campo] } : e))
       .sort((a, b) => orden.indexOf(a.campo) - orden.indexOf(b.campo));
     for (const el of todosLosCampos()) el.removeAttribute("aria-invalid");
-    const campoDe = (c) => seleccion[c] ?? numeros[c] ?? (c === "ajuste" ? ajusteSel : acabado);
+    const campoDe = (c) => seleccion[c] ?? numeros[c] ?? acabado;
     if (errores.length) {
       for (const e of errores) campoDe(e.campo).setAttribute("aria-invalid", "true");
       erroresCoche.hidden = false;
@@ -999,13 +1053,13 @@ async function iniciar() {
   }
 
   // ---- formulario: valores por defecto y guardado
-  const campos = ["bateria", "modo", "crucero", "ocupantes", "equipaje", "minimo", "pago", "potencia-min", "salida-fecha", "salida-hora", "vuelta-fecha", "vuelta-hora"];
-  // «modo» es un grupo de radios: su valor es el del marcado. «pago» («Cómo pagas») es el selector del panel del plan de carga:
-  // vive fuera del formulario y no siempre está en el documento, así que se lee y se pone por su referencia (igual «potencia-min»).
-  const fuera = { pago: selectPago, "potencia-min": selectPotencia };
-  const val = (id) => (id === "modo" ? formulario.querySelector('input[name="modo"]:checked')?.value ?? "normal" : fuera[id] ? fuera[id].value : $(`#${id}`).value);
+  const campos = CAMPOS_FORMULARIO;
+  // «pago» («Cómo pagas») es el selector del panel del plan de carga:
+  // vive fuera del formulario y no siempre está en el documento, así que se lee y se pone por su referencia (igual «potencia-min», «tomas-min» y «menos-paradas»).
+  const fuera = { pago: selectPago, "potencia-min": selectPotencia, "tomas-min": selectTomas, "menos-paradas": selectParadas };
+  const val = (id) => (fuera[id] ? fuera[id].value : $(`#${id}`).value);
   const poner = (id, v) => {
-    if (id === "modo") { const r = $(`#modo-${v}`); if (r) r.checked = true; } else if (fuera[id]) fuera[id].value = v; else $(`#${id}`).value = v;
+    if (fuera[id]) fuera[id].value = v; else $(`#${id}`).value = v;
   };
 
   const minFecha = hoy();
@@ -1044,14 +1098,17 @@ async function iniciar() {
   restaurarFormulario();
   actualizarTrayecto();
 
-  // El campo de crucero solo con «Personalizado»; el aviso, cuando el ajuste supera el límite (Rápido, o crucero por encima de 120)
-  function actualizarModo() {
-    const modo = val("modo");
-    $("#campo-crucero").hidden = modo !== "personalizado";
-    const crucero = leerNumero(val("crucero"));
-    $("#aviso-rapido").hidden = !(modo === "rapido" || (modo === "personalizado" && crucero > CRUCERO_SIN_MARGEN));
+  // Velocidad relativa: el atajo de 90, 100 o 110 % se ve pulsado (aria-pressed) cuando el campo vale eso; el aviso, cuando el ajuste supera el límite (más de 100 %)
+  function actualizarVelocidad() {
+    const pulsado = atajoPulsado(val("velocidad-relativa"));
+    for (const b of formulario.querySelectorAll(".atajo")) b.setAttribute("aria-pressed", String(pulsado === Number(b.dataset.velocidad)));
+    $("#aviso-velocidad").hidden = !superaLimite(val("velocidad-relativa"));
   }
-  actualizarModo();
+  actualizarVelocidad();
+  // Un atajo pone su valor en el campo y avisa como si se hubiera escrito (se guarda y se actualizan los atajos)
+  for (const b of formulario.querySelectorAll(".atajo")) {
+    b.addEventListener("click", () => { poner("velocidad-relativa", b.dataset.velocidad); $("#velocidad-relativa").dispatchEvent(new Event("input", { bubbles: true })); });
+  }
 
   function actualizarPeso() {
     const o = leerNumero(val("ocupantes"));
@@ -1070,13 +1127,17 @@ async function iniciar() {
   }
   actualizarPeso();
 
-  formulario.addEventListener("input", () => { programarGuardado(); actualizarModo(); });
-  formulario.addEventListener("change", () => { actualizarModo(); guardarFormulario(); });
+  formulario.addEventListener("input", () => { programarGuardado(); actualizarVelocidad(); });
+  formulario.addEventListener("change", () => { actualizarVelocidad(); guardarFormulario(); });
   for (const id of ["ocupantes", "equipaje"]) $(`#${id}`).addEventListener("input", actualizarPeso);
   // Cambiar la forma de pago se guarda con el formulario y recalcula el plan desde cero (las paradas cambiadas a mano no valen con otro pago)
   selectPago.addEventListener("change", () => { guardarFormulario(); if (!panelPlan.hidden && viajeActual) calcularPlan(); });
   // La potencia mínima, igual: otro conjunto de cargadores, plan desde cero
   selectPotencia.addEventListener("change", () => { guardarFormulario(); if (!panelPlan.hidden && viajeActual) calcularPlan(); });
+  // Los cargadores en el sitio, igual
+  selectTomas.addEventListener("change", () => { guardarFormulario(); if (!panelPlan.hidden && viajeActual) calcularPlan(); });
+  // Las paradas, igual: otra preferencia al elegir, plan desde cero
+  selectParadas.addEventListener("change", () => { guardarFormulario(); if (!panelPlan.hidden && viajeActual) calcularPlan(); });
   for (const r of formulario.querySelectorAll('input[name="trayecto"]')) r.addEventListener("change", () => { actualizarTrayecto(); guardarFormulario(); });
 
   // ---- errores del formulario y estados
@@ -1126,13 +1187,18 @@ async function iniciar() {
     const entrada = {
       origen: o, destino: d, por, idaYVuelta, salidaMs, vueltaMs,
       soc0: numero("bateria", "Batería al salir"),
-      modo: val("modo"),
-      crucero: val("modo") === "personalizado" ? numero("crucero", "Velocidad de crucero") : null,
+      // «Salgo de vuelta con» (opcional, vacío = null): solo cuenta con ida y vuelta; con «Solo ida» el campo está oculto y no se lee ni se valida
+      socVuelta: idaYVuelta ? numero("soc-vuelta", "Salgo de vuelta con", { vacio: null }) : null,
+      velocidadRelativa: numero("velocidad-relativa", "Velocidad relativa"),
+      // «Velocidad máxima» (opcional, vacío = null): sin tope
+      velocidadMaxima: numero("velocidad-maxima", "Velocidad máxima", { vacio: null }),
       ocupantes: numero("ocupantes", "Ocupantes", { vacio: 0 }),
       equipajeKg: numero("equipaje", "Equipaje", { vacio: 0 }),
       minimo: numero("minimo", "Llegar con al menos", { vacio: 0 }),
-      // el factor de consumo y el nombre salen de «Mi coche» (la batería disponible y la carga máxima, de P y de los datos del plan); `coche` es «Marca Modelo Versión»
-      factorConsumo: coche ? factorUsado(coche) : 1,
+      // el consumo de referencia y el nombre salen de «Mi coche» (la batería disponible y la carga máxima, de P y de los datos del plan); `coche` es «Marca Modelo Versión».
+      // El motor recibe factorConsumo = consumo de referencia ÷ el del motor (1 para el C-HR+ de por defecto); `consumoRef` solo sirve para la línea «Coche: …» del resultado
+      factorConsumo: coche ? factorDeCoche(coche, P) : 1,
+      consumoRef: coche?.consumoRef ?? null,
       coche: sinCoche ? null : coche?.nombre ?? null,
     };
     return { entrada, errores, primero };
@@ -1207,7 +1273,7 @@ async function iniciar() {
     const cocheTexto = textoCoche(viaje.entrada);
     contenido.replaceChildren(...[
       cocheTexto ? h("p", { class: "ayuda nota-coche" }, cocheTexto) : null,
-      h("div", { class: "tarjetas" }, viaje.trayectos.map((t) => tarjeta(t, minimo))),
+      h("div", { class: "tarjetas" }, viaje.trayectos.map((t) => tarjeta(t, minimo, viaje.entrada.socVuelta))),
       // «Planificar la carga» solo si algún trayecto tiene la carga recomendada o necesaria
       viaje.trayectos.some((t) => t.evaluacion.veredicto !== "sin_carga") ? zonaPlan : null,
       listaAvisos(viaje),

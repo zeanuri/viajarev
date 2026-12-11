@@ -7,7 +7,7 @@
 // Lee cada mes en streaming (zip con zlib.inflateRaw sobre la entrada del zip; sin dependencias ni `tar`). Filtro: CATEGORÍA_VEHÍCULO_ELÉCTRICO = BEV,
 // COD_TIPO = 40 (turismo) e IND_NUEVO_USADO = N. Agrupa por marca + modelo limpio + versión técnica (kW + autonomía WLTP a 5 km + consumo WLTP) y deja los
 // grupos con ≥ 10 matriculaciones desde 2020. Cruza con datos/coches_propios.json (nombres comerciales, manda sobre todo) y con datos/coches.json (Open EV
-// Data: batería y carga aproximadas). Los datos crudos (zips) van a una caché fuera del repo. Se regenera a mano; no hay tarea programada.
+// Data: batería y carga aproximadas, que se quitan si no cuadran con la autonomía y el consumo WLTP del grupo: `quitarBateriasQueNoCuadran`). Los datos crudos (zips) van a una caché fuera del repo. Se regenera a mano; no hay tarea programada.
 import { createReadStream, createWriteStream, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync, statSync, openSync, readSync, closeSync, rmSync } from "node:fs";
 import { createInflateRaw } from "node:zlib";
 import { pipeline } from "node:stream/promises";
@@ -15,7 +15,7 @@ import { Readable } from "node:stream";
 import { tmpdir } from "node:os";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { dirname, join } from "node:path";
-import { normalizar, idGrupo, traccionDeTexto } from "../js/coches.js";
+import { normalizar, idGrupo, traccionDeTexto, bateriaCuadra, COCIENTE_BATERIA } from "../js/coches.js";
 import { AUTONOMIA_MIN_WLTP_KM } from "../js/contrato.js";
 export { AUTONOMIA_MIN_WLTP_KM };
 
@@ -518,6 +518,25 @@ export function medirCocientes(grupos, coches) {
   return { n: q.length, p5: pct(0.05), p25: pct(0.25), mediana: pct(0.5), p75: pct(0.75), p95: pct(0.95) };
 }
 
+/**
+ * Quita la batería, la carga máxima y el origen de los grupos cuya batería aproximada (Open EV Data, `origen: "openev"`) no cuadra con su autonomía y su consumo WLTP
+ * (decisión del usuario, 11-dic-2026): autonomía × consumo ÷ batería fuera de COCIENTE_BATERIA (0,98 a 1,30), la regla de `bateriaCuadra` de js/coches.js, la misma que usa la página.
+ * La carga máxima salió de la misma fila de Open EV Data que la batería equivocada, así que también se quita. Se aplica a los grupos FINALES (ya juntados): en un grupo
+ * juntado con autonomía en rango (`kmMax`) se mide con `km`, la menor, y con el consumo mayor (los que ya lleva el grupo). Nunca toca los de nombre propio (`origen: "propio"`)
+ * ni los completados a mano con la cifra del fabricante (`fuenteWltp`). No cambia los grupos que recibe: devuelve copias de los que quita.
+ * → { grupos, quitados: [{ grupo (el de antes), cociente }] }
+ */
+export function quitarBateriasQueNoCuadran(grupos) {
+  const quitados = [];
+  const salida = grupos.map((g) => {
+    if (g.origen !== "openev" || g.fuenteWltp || g.bateriaKwh == null || bateriaCuadra(g, g.bateriaKwh) !== false) return g;
+    quitados.push({ grupo: g, cociente: (g.km * g.wh) / 1000 / g.bateriaKwh });
+    const { bateriaKwh: _b, cargaMaxKw: _c, origen: _o, ...resto } = g;
+    return resto;
+  });
+  return { grupos: salida, quitados };
+}
+
 // ------------------------------------------------------------------------------------------------ salida
 
 const num = (n, d = 0) => Number(n).toLocaleString("es-ES", { minimumFractionDigits: d, maximumFractionDigits: d });
@@ -553,7 +572,7 @@ export function idsRepetidos(grupos) {
 
 const etiqueta = (g) => `${g.marca} ${g.modelo}${g.traccion ? ` ${g.traccion}` : ""} · ${g.kw} kW · ${g.km ?? "?"} km · ${g.wh ?? "?"} Wh/km · ${g.anios.join(",")} · ${num(g.n)} uds${g.version ? ` → ${g.version}` : ""}${g.bateriaKwh != null ? ` · ${g.bateriaKwh} kWh${g.cargaMaxKw != null ? ` / ${g.cargaMaxKw} kW` : ""}${g.origen === "openev" ? " (aprox.)" : ""}` : ""}`;
 
-export function informeVehiculos({ meta, meses, acc, fin, wltp, propiosRes, cruce, cocientes, bytes, segundos, fusion = null }) {
+export function informeVehiculos({ meta, meses, acc, fin, wltp, propiosRes, cruce, cocientes, bytes, segundos, fusion = null, bateriasQuitadas = null }) {
   const L = [];
   L.push(`Informe de datos/vehiculos_es.json · ${meta.generado}`);
   L.push(`Fuente: ${FUENTE}`);
@@ -611,6 +630,13 @@ export function informeVehiculos({ meta, meses, acc, fin, wltp, propiosRes, cruc
     for (const o of antesPorModelo.slice(0, 10)) L.push(`    ${o.nombre}: ${o.versiones} → ${despuesPorModelo.get(o.nombre)}`);
     L.push(`  Los 10 con más versiones después de juntar:`);
     for (const o of versionesPorModelo(fusion.grupos).slice(0, 10)) L.push(`    ${o.nombre}: ${o.versiones}`);
+  }
+  if (bateriasQuitadas) {
+    const q = bateriasQuitadas.quitados;
+    L.push("");
+    L.push(`Baterías que no cuadran (decisión del usuario, 11-dic-2026): autonomía WLTP × consumo WLTP ÷ batería tiene que estar entre ${String(COCIENTE_BATERIA[0]).replace(".", ",")} y ${String(COCIENTE_BATERIA[1]).replace(".", ",")}; si no, se quitan la batería, la carga máxima y el origen del grupo (solo los de Open EV Data; nunca los de nombre propio ni los completados a mano). En un grupo juntado con autonomía en rango se usa la menor.`);
+    L.push(`  Grupos quitados: ${num(q.length)} (${num(q.reduce((t, x) => t + x.grupo.n, 0))} matriculaciones); con batería al final: ${num(bateriasQuitadas.grupos.filter((g) => g.bateriaKwh != null).length)} de ${num(bateriasQuitadas.grupos.length)}. En la página, un grupo sin batería sugiere una aproximada (autonomía × consumo WLTP ÷ 1,20) y la marca como tal.`);
+    for (const x of [...q].sort((a, b) => b.grupo.n - a.grupo.n)) L.push(`    ${etiqueta(x.grupo)} · cociente ${num(x.cociente, 2)}`);
   }
   L.push("");
   L.push(`  Marcas: ${num(new Set(fin.grupos.map((g) => g.marca)).size)} · modelos (marca + modelo): ${num(new Set(fin.grupos.map((g) => `${g.marca}|${g.modelo}`)).size)}`);
@@ -779,7 +805,8 @@ async function principal() {
   const fusion = fusionarGrupos(fin.grupos);
   fusion.tol = TOLERANCIA_FUSION;
   fusion.medida = [0, 0.02, TOLERANCIA_FUSION, 0.05].map((tol) => { const f = fusionarGrupos(fin.grupos, { tol }); return { tol, despues: f.despues, tesla: maxVersionesEnUnAnio(f.grupos, "Tesla", "Model 3") }; });
-  const gruposFinales = fusion.grupos;
+  const bateriasQuitadas = quitarBateriasQueNoCuadran(fusion.grupos);
+  const gruposFinales = bateriasQuitadas.grupos;
   const generado = new Date().toISOString().slice(0, 10);
   const datosHasta = meses.leidos.at(-1) ?? null;
   const meta = {
@@ -798,7 +825,7 @@ async function principal() {
   const repetidos = idsRepetidos(gruposFinales);
   if (repetidos.length) problemas.push(`${repetidos.length} id(s) de grupo repetidos: ${repetidos.slice(0, 5).join(", ")}`);
   const salida = textoVehiculos(meta, gruposFinales, { tipos: !!a.tipos });
-  const informe = informeVehiculos({ meta, meses: { ...meses, esperados }, acc, fin, wltp, propiosRes, cruce: { ...cruce, propios: fin.grupos.filter((g) => g.origen === "propio").length }, cocientes, bytes: Buffer.byteLength(salida), segundos: (Date.now() - t0) / 1000, fusion });
+  const informe = informeVehiculos({ meta, meses: { ...meses, esperados }, acc, fin, wltp, propiosRes, cruce: { ...cruce, propios: fin.grupos.filter((g) => g.origen === "propio").length }, cocientes, bytes: Buffer.byteLength(salida), segundos: (Date.now() - t0) / 1000, fusion, bateriasQuitadas: { ...bateriasQuitadas, grupos: gruposFinales } });
   if (problemas.length && !a.forzar) {
     console.error(`Lectura sospechosa, no se escribe nada (usa --forzar para saltarlo):\n  - ${problemas.join("\n  - ")}`);
     return 1;

@@ -172,7 +172,8 @@ test("la entrada se valida antes de tocar la red", async () => {
     [{ destino: null }, /destino/],
     [{ soc0: 101 }, /Batería al salir/],
     [{ soc0: -1 }, /Batería al salir/],
-    [{ crucero: 0 }, /crucero/],
+    [{ crucero: 0 }, /Velocidad máxima/],   // entrada legado: crucero 0 → máxima 0, fuera de 30-200
+    [{ velocidadRelativa: 49 }, /Velocidad relativa/],
     [{ ocupantes: 1.5 }, /entero/],
     [{ minimo: 120 }, /Llegar con al menos/],
     [{ factorConsumo: 5 }, /Factor de consumo/],
@@ -235,4 +236,59 @@ test("si la vuelta sale antes de que acabe la ida, avisa", async () => {
   assert.match(v.avisos[0], /antes de que termine la ida/);
   const g = await calcularViaje(entrada(), falsas().deps);
   assert.deepEqual(g.avisos, []);
+});
+
+// ------------------------------------------------------------------------------------------------ «Salgo de vuelta con N %»
+
+test("«Salgo de vuelta con» vacío (ausente, null o texto vacío): el viaje es idéntico al de siempre", async () => {
+  const hoy = await calcularViaje(entrada(), falsas({ km: 250 }).deps);
+  assert.equal(hoy.entrada.socVuelta, null);
+  for (const vacio of [null, undefined, ""]) {
+    const v = await calcularViaje(entrada({ socVuelta: vacio }), falsas({ km: 250 }).deps);
+    assert.deepEqual(v.entrada, hoy.entrada);
+    assert.deepEqual(v.trayectos.map((t) => t.evaluacion), hoy.trayectos.map((t) => t.evaluacion));
+    assert.deepEqual(v.avisos, hoy.avisos);
+  }
+  const [ida, vuelta] = hoy.trayectos;
+  assert.equal(vuelta.evaluacion.central.socNodo[0], ida.evaluacion.central.socFin);
+});
+
+test("«Salgo de vuelta con» N: la vuelta sale con N en los dos escenarios y la ida no cambia", async () => {
+  const hoy = await calcularViaje(entrada(), falsas({ km: 250 }).deps);
+  for (const n of [0, 45.5, 100]) {
+    const v = await calcularViaje(entrada({ socVuelta: n }), falsas({ km: 250 }).deps);
+    assert.equal(v.entrada.socVuelta, n);
+    const [ida, vuelta] = v.trayectos;
+    assert.equal(vuelta.evaluacion.central.socNodo[0], n);
+    assert.equal(vuelta.evaluacion.adverso.socNodo[0], n);
+    assert.deepEqual(ida.evaluacion, hoy.trayectos[0].evaluacion);
+  }
+  // la entrada cruda lleva números (la página y la línea de órdenes los leen antes): un texto numérico no vale
+  assert.throws(() => normalizarEntrada(entrada({ socVuelta: "80" }), AHORA), (e) => e instanceof ErrorCalculo);
+});
+
+test("«Salgo de vuelta con»: de 0 a 100, como «Batería al salir»; con «Solo ida» no vale", () => {
+  const ok = (x) => normalizarEntrada(entrada({ socVuelta: x }), AHORA).socVuelta;
+  assert.equal(ok(0), 0);
+  assert.equal(ok(100), 100);
+  assert.equal(ok(62.5), 62.5);
+  for (const malo of [-1, 100.5, 101, NaN, Infinity, "abc", true]) {
+    assert.throws(() => normalizarEntrada(entrada({ socVuelta: malo }), AHORA), (e) => e instanceof ErrorCalculo && e.servicio === "entrada" && /^Salgo de vuelta con: pon un número entre 0 y 100\.$/.test(e.mensaje), String(malo));
+  }
+  // el mismo estilo de error que «Batería al salir»
+  assert.throws(() => normalizarEntrada(entrada({ soc0: 101 }), AHORA), /^ErrorCalculo: Batería al salir: pon un número entre 0 y 100\.$/);
+  assert.throws(() => normalizarEntrada(entrada({ idaYVuelta: false, vueltaMs: undefined, socVuelta: 80 }), AHORA), (e) => e instanceof ErrorCalculo && /solo vale en un viaje de ida y vuelta/.test(e.mensaje));
+  assert.equal(normalizarEntrada(entrada({ idaYVuelta: false, vueltaMs: undefined, socVuelta: "" }), AHORA).socVuelta, null);
+  assert.equal(normalizarEntrada(entrada({ idaYVuelta: false, vueltaMs: undefined }), AHORA).socVuelta, null);
+});
+
+test("el aviso de la vuelta que sale antes de que acabe la ida es cierto en los dos casos", async () => {
+  const pronto = { vueltaMs: SALIDA + 30 * 60_000 };
+  const sin = await calcularViaje(entrada(pronto), falsas({ km: 250 }).deps);
+  assert.match(sin.avisos[0], /La vuelta se calcula igualmente con la batería que queda de la ida\.$/);
+  const con = await calcularViaje(entrada({ ...pronto, socVuelta: 70 }), falsas({ km: 250 }).deps);
+  assert.equal(con.avisos.length, 1);
+  assert.match(con.avisos[0], /antes de que termine la ida/);
+  assert.match(con.avisos[0], /La vuelta se calcula igualmente con el 70 % que has indicado\.$/);
+  assert.ok(!/queda de la ida/.test(con.avisos[0]));
 });

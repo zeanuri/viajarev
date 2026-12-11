@@ -12,7 +12,7 @@ import { dirname, join } from "node:path";
 import {
   ANCHOS, NOMBRES, POS, leerFila, entradasZip, flujoEntrada, lineas, mesesEntre, parseMes, urlMes, nombreZip, cacheDefecto, bajarMes, modeloBonito, marcaBonita, sinMarcaRepetida,
   redondeaAutonomia, nuevoAcumulador, acumular, finalizarGrupos, aplicarPropios, modeloAproximado, cruzarConOpenEv, cruzarGrupos, medirCocientes, filaPublica, textoVehiculos,
-  idsRepetidos, comprobarLectura, MIN_MATRICULACIONES, ATRIBUCION, BANDA_COCIENTE, POTENCIA_MIN_KW, filtrarWltp, AUTONOMIA_MIN_WLTP_KM,
+  idsRepetidos, comprobarLectura, quitarBateriasQueNoCuadran, informeVehiculos, MIN_MATRICULACIONES, ATRIBUCION, BANDA_COCIENTE, POTENCIA_MIN_KW, filtrarWltp, AUTONOMIA_MIN_WLTP_KM,
 } from "../tools/matriculaciones.mjs";
 import { idGrupo } from "../js/coches.js";
 
@@ -612,4 +612,50 @@ test("datos/vehiculos_es.json real: de menos de 300 KB, con la atribución y la 
   assert.ok(informe.includes(`datos hasta ${j.datosHasta}`));
   assert.ok(informe.includes("Faltan en la DGT (404): 2022-05, 2025-10"));
   assert.deepEqual(j.mesesSinDatos, ["2022-05", "2025-10"]);
+});
+
+// ------------------------------------------------------------------------------------------------ baterías que no cuadran (usuario, 11-dic-2026)
+
+test("quitarBateriasQueNoCuadran: quita batería, carga y origen solo de los grupos de Open EV Data con cociente fuera de 0,98-1,30; nunca los propios ni los de fuenteWltp; cada versión por separado", () => {
+  const g = (km, wh, extra = {}) => ({ marca: "Kia", modelo: "EV3", kw: 150, km, wh, anios: [2025], n: 100, ...extra });
+  const ev3 = { bateriaKwh: 78, cargaMaxKw: 135, origen: "openev" };
+  const grupos = [
+    g(595, 153, ev3),                                  // 0,91...: 595 × 153 ÷ 1000 ÷ 78 = 1,17 → cuadra
+    g(575, 158, { ...ev3, kmMax: 590 }),               // juntado con rango: se mide con km (575) → 1,16, cuadra
+    g(435, 150, ev3),                                  // 0,84 → se quita
+    g(500, 200, { bateriaKwh: 50, origen: "propio", cargaMaxKw: 100 }), // propio: cociente 2,0, pero no se toca
+    g(500, 200, { bateriaKwh: 50, cargaMaxKw: 100, fuenteWltp: "https://x.example" }), // completado a mano: no se toca
+    g(400, 150),                                       // sin batería: igual
+    g(300, 150, { cargaMaxKw: 100, origen: "openev" }), // carga sin batería: no hay nada que medir
+  ];
+  const antes = JSON.stringify(grupos);
+  const r = quitarBateriasQueNoCuadran(grupos);
+  assert.equal(JSON.stringify(grupos), antes, "no cambia lo que recibe");
+  assert.equal(r.quitados.length, 1);
+  assert.deepEqual([r.quitados[0].grupo.km, r.quitados[0].grupo.bateriaKwh], [435, 78]);
+  assert.ok(Math.abs(r.quitados[0].cociente - (435 * 150) / 1000 / 78) < 1e-12);
+  assert.deepEqual(r.grupos[2], g(435, 150), "sin batería, carga ni origen");
+  assert.deepEqual(r.grupos.filter((_, i) => i !== 2), grupos.filter((_, i) => i !== 2), "los demás, intactos");
+  // cada versión es suya: la hermana de 595 km conserva sus 78 kWh aunque la de 435 km los pierda
+  assert.equal(r.grupos[0].bateriaKwh, 78);
+  assert.equal(r.grupos[1].bateriaKwh, 78);
+  assert.equal(r.grupos[1].kmMax, 590);
+  // el límite superior es inclusivo y el de abajo también
+  const justo = quitarBateriasQueNoCuadran([g(1000, 78, { bateriaKwh: 60, origen: "openev" }), g(1000, 98, { bateriaKwh: 100, origen: "openev" })]);
+  assert.equal(justo.quitados.length, 0, "1,30 y 0,98 caen dentro");
+});
+
+test("el informe lleva la línea de las baterías quitadas, con la cuenta y la lista; la lista real y su informe dicen lo mismo", () => {
+  const j = leer("datos/vehiculos_es.json");
+  const informe = readFileSync(join(raiz, "datos", "vehiculos_es_informe.txt"), "utf8");
+  assert.ok(informe.includes("Baterías que no cuadran"));
+  const m = /Grupos quitados: (\d+) \(([\d.]+) matriculaciones\); con batería al final: (\d+) de (\d+)\./.exec(informe);
+  assert.ok(m, "la línea de la cuenta");
+  assert.equal(Number(m[1]), 45);
+  assert.equal(Number(m[2].replace(".", "")), 15289);
+  assert.equal(Number(m[3]), j.vehiculos.filter((v) => v.bateriaKwh != null).length);
+  assert.equal(Number(m[4]), j.vehiculos.length);
+  assert.ok(informe.includes("Kia EV3 · 50 kW · 435 km · 150 Wh/km"));
+  // el JSON no lleva carga ni origen sin batería
+  assert.deepEqual(j.vehiculos.filter((v) => v.bateriaKwh == null && (v.cargaMaxKw != null || v.origen)).map((v) => `${v.marca} ${v.modelo}`), []);
 });

@@ -23,10 +23,20 @@ export const RADIO_CARGADOR_KM = 3;     // un cargador es candidato si está a �
 export const POTENCIA_MIN_KW = 50; // usuario, 28-nov: nunca un cargador de menos de 50 kW (sin dato de potencia, fuera); es el mínimo por defecto y el suelo
 // «Potencia mínima del cargador» del plan (usuario, 28-nov): el usuario puede subir el mínimo a uno de estos escalones (niveles fijados por el usuario a la vista del censo)
 export const POTENCIAS_MIN = [50, 100, 150, 200, 300];
+// «Cargadores en el sitio» del plan (decisión del usuario, 11-dic): mínimo de tomas de carga rápida (`tomasCc`) que tiene el sitio. Con un solo cargador, si está averiado u ocupado el viaje se complica.
+// Gemelo de la potencia mínima: un sitio sin dato numérico de `tomasCc` cuenta como 1; 1 = sin filtro (y el suelo). Por defecto 2: cambia a propósito algunos planes de antes.
+export const TOMAS_MIN = [1, 2, 4, 8];
+export const TOMAS_MIN_DEFECTO = 2;
 export const RADIO_CARGA_DESTINO_KM = 10; // la carga en el destino (primera parada de la vuelta) admite cargadores a ≤ 10 km del destino
 export const FACTOR_DESVIO = 1.3;       // km de desvío = 2 × FACTOR_DESVIO × distancia en línea recta
 export const V_DESVIO_KMH = 40;         // velocidad del desvío
 export const PENALIZACION_PARADA_MIN = 20; // usuario, 28-nov («Bilbao-Madrid 2 paradas ni hablar»): al ELEGIR el plan, cada parada cuenta 20 min (los 10 de gestión que se muestran + 10 de preferir menos paradas)
+// «Paradas» del plan (usuario, 11-dic): tres niveles de «menos paradas» = cuántos minutos cuenta cada parada AL ELEGIR entre planes (el tiempo que se muestra no cambia: sigue siendo MIN_POR_PARADA por parada).
+// «rapido» («Las justas para ir más rápido») = 10, solo los minutos de gestión, sin preferencia por menos paradas: la llegada más rápida por el reloj · «equilibrado» = PENALIZACION_PARADA_MIN (20; el de por defecto hasta el 11-dic) · «minimas» («Las menos posibles») = 40.
+// Por defecto, «rapido» (usuario, 11-dic: como la «Llegada más rápida» que otras apps traen por defecto).
+export const NIVELES_PARADAS = ["rapido", "equilibrado", "minimas"];
+export const NIVEL_PARADAS_DEFECTO = "rapido";
+export const PENALIZACION_NIVEL_MIN = { rapido: 10, equilibrado: PENALIZACION_PARADA_MIN, minimas: 40 };
 export const MIN_POR_PARADA = 10;       // penalización fija por parada, en minutos (aparcar, enchufar, pagar; decisión del usuario, 28-nov: 10)
 export const MARGEN_EMPATE_MIN = 5;     // dos planes a ±5 min o menos están empatados: gana el de menos paradas del censo (más de la lista revisada)
 export const TOPE_CARGA = 80;           // no se carga por encima de este % (salvo que ningún plan quepa; entonces 100)

@@ -1,7 +1,7 @@
 // Elegir coche en la ficha «Mi coche» (decisión del usuario, 28-nov): Marca → Modelo → Versión → Año, con selectores encadenados de un listado cerrado de eléctricos de
 // batería matriculados en España desde 2020 (datos/vehiculos_es.json, que genera tools/matriculaciones.mjs desde los microdatos de matriculaciones de la DGT).
 // Funciones puras, sin DOM ni red: la página (app.js) las usa con sus campos. Ver docs/CONTRATO.md § Mi coche.
-import { factorDeConsumo, ajusteDeFactorViejo, AJUSTE_DEFECTO } from "./coche.js";
+import { consumoRefMotor, autonomiaReferencia, CONSUMO_REF_WH_KM, FACTOR_LIMITES, LIMITES, ID_DEFECTO, REF_VELOCIDAD_KMH, RANGO_HABITUAL_CONSUMO } from "./coche.js";
 import { numeroCorto } from "./vista.js";
 
 /** Atribución obligatoria de los datos de la lista (DGT) y de la batería y carga aproximadas (Open EV Data, MIT): el pie de la página. */
@@ -106,26 +106,89 @@ export function indexarVehiculos(vehiculos, { anioFinal = null, idsFusionados = 
 }
 
 /**
- * Lo que rellena un grupo en la ficha: { bateriaKwh, cargaMaxKw (null = sin dato: el usuario la escribe), factor (null = sin consumo), version, texto }.
- * `texto` dice de dónde sale cada cosa: dato propio, factor de la DGT, aproximado de Open EV Data o «escríbela tú».
+ * Batería que cuadra con la autonomía y el consumo WLTP de un grupo (decisión del usuario, 11-dic-2026): autonomía WLTP × consumo WLTP ÷ batería tiene que estar entre
+ * COCIENTE_BATERIA[0] y COCIENTE_BATERIA[1]. Por debajo de 0,98 la batería anotada sería más grande de lo que el WLTP necesita (el coche gastaría más energía de la que cabe
+ * en el consumo declarado); por encima de 1,30 es más pequeña de lo que el WLTP exige (típico: la batería de otra versión del mismo modelo). La usan la herramienta que
+ * genera la lista (tools/matriculaciones.mjs) y la página («Mi coche»), para que las dos digan lo mismo.
  */
-export function datosDeGrupo(g) {
-  const factor = factorDeConsumo(g.wh);
-  const bateriaKwh = Number.isFinite(g.bateriaKwh) ? g.bateriaKwh : null;
+export const COCIENTE_BATERIA = [0.98, 1.30];
+
+/**
+ * ¿Cuadra la batería `bateriaKwh` con el grupo `g`? true / false; null si no se puede decir (falta la autonomía o el consumo WLTP del grupo, o la batería no es un número
+ * positivo). En un grupo juntado con autonomía en rango (`kmMax`) se usa `km`, la menor.
+ */
+export function bateriaCuadra(g, bateriaKwh) {
+  const km = g?.km, wh = g?.wh;
+  if (![km, wh, bateriaKwh].every((x) => typeof x === "number" && Number.isFinite(x) && x > 0)) return null;
+  const cociente = (km * wh) / 1000 / bateriaKwh;
+  return cociente >= COCIENTE_BATERIA[0] && cociente <= COCIENTE_BATERIA[1];
+}
+
+/**
+ * Divisor de la batería sugerida cuando el grupo no trae ninguna: autonomía × consumo WLTP ÷ 1,20. El cociente de los coches de la lista va de 0,98 a 1,30: dividir por
+ * 1,20 (y no por 1,14, el centro) tira a una batería algo MENOR que la verdadera, que es el lado seguro: la app avisaría de una llegada con menos margen del que hay,
+ * no con más.
+ */
+export const DIVISOR_BATERIA_SUGERIDA = 1.20;
+
+/** La batería sugerida (kWh, entera) para un grupo sin ella: km × wh ÷ 1000 ÷ 1,20. null si no hay autonomía y consumo WLTP, o si sale fuera de los límites de la ficha. */
+export function bateriaSugerida(g) {
+  if (!(Number.isFinite(g?.km) && g.km > 0 && Number.isFinite(g?.wh) && g.wh > 0)) return null;
+  const kwh = Math.round((g.km * g.wh) / 1000 / DIVISOR_BATERIA_SUGERIDA);
+  return kwh >= LIMITES.bateriaKwh[0] && kwh <= LIMITES.bateriaKwh[1] ? kwh : null;
+}
+
+/** Marcas del grupo Toyota: su consumo WLTP de la lista queda bajo frente al uso real en autopista, y su referencia conserva el cociente con el C-HR+ (CONSUMO_REF_WH_KM). */
+const MARCAS_COMO_CHR = new Set(["toyota", "lexus", "subaru"]);
+/**
+ * Consumo de referencia de las demás marcas = 1,20 × su consumo WLTP (Wh/km). Antes se usaba para todos el cociente con el C-HR+ (WLTP ÷ 134), y eso sobrestimaba el consumo
+ * de los otros coches; el grupo Toyota (Toyota, Lexus, Subaru) lo conserva porque sus cifras WLTP sí quedan bajas frente al uso real en autopista.
+ */
+export const FACTOR_REFERENCIA_WLTP = 1.20;
+
+/**
+ * Consumo de referencia sugerido (Wh/km a 110 km/h, en llano y a 23 °C, entero) para un grupo de la lista: Toyota, Lexus y Subaru, consumoRefMotor(P) × WLTP ÷ 134 (el C-HR+
+ * de 134 Wh/km da 180); el resto, 1,20 × WLTP; acotado a los límites de la ficha. null si el grupo no trae consumo WLTP (lo escribe el usuario).
+ */
+export function referenciaDeGrupo(g, P) {
+  const bruto = referenciaBruta(g, P);
+  return bruto == null ? null : Math.min(LIMITES.consumoRef[1], Math.max(LIMITES.consumoRef[0], bruto));
+}
+/** La sugerencia antes de acotarla (entera), o null sin consumo WLTP: si pasa del máximo de la ficha, el coche gasta más de lo que la calculadora admite. */
+function referenciaBruta(g, P) {
+  if (!(Number.isFinite(g?.wh) && g.wh > 0)) return null;
+  return Math.round(MARCAS_COMO_CHR.has(normalizar(g.marca)) ? (consumoRefMotor(P) * g.wh) / CONSUMO_REF_WH_KM : FACTOR_REFERENCIA_WLTP * g.wh);
+}
+
+/**
+ * Lo que rellena un grupo en la ficha: { bateriaKwh (null = sin dato), bateriaAprox (true si es la sugerida con la autonomía y el consumo WLTP), cargaMaxKw (null = sin dato: el
+ * usuario la escribe), consumoRef (null = sin consumo), textoReferencia (la línea bajo el consumo), version, texto }. `texto` dice de dónde sale la batería y la carga: dato
+ * propio, aproximado de Open EV Data, calculado con el WLTP o «escríbela tú». `P` son los parámetros del C-HR+ (de ellos sale el consumo de referencia de los Toyota).
+ */
+export function datosDeGrupo(g, P) {
+  const consumoRef = referenciaDeGrupo(g, P);
   const cargaMaxKw = Number.isFinite(g.cargaMaxKw) ? g.cargaMaxKw : null;
+  let bateriaKwh = Number.isFinite(g.bateriaKwh) ? g.bateriaKwh : null;
+  let bateriaAprox = false;
   const partes = [];
-  const delFactor = factor != null ? `Factor ${numeroCorto(factor)} por el consumo WLTP ${g.fuenteWltp ? "del fabricante" : "de la DGT"} (${numeroCorto(g.wh)} Wh/km).` : "Factor sin dato: escríbelo tú.";
   if (g.origen === "propio") {
     partes.push(`Datos propios revisados${g.fecha ? ` (${g.fecha})` : ""}: batería ${numeroCorto(bateriaKwh)} kWh${cargaMaxKw != null ? ` y carga ${numeroCorto(cargaMaxKw)} kW` : ""}.`);
     if (cargaMaxKw == null) partes.push("Potencia de carga sin dato: escríbela tú.");
   } else if (bateriaKwh != null) {
     partes.push(`Batería ${numeroCorto(bateriaKwh)} kWh${cargaMaxKw != null ? ` y carga ${numeroCorto(cargaMaxKw)} kW` : ""} aproximadas, de Open EV Data: compruébalas.`);
     if (cargaMaxKw == null) partes.push("Potencia de carga sin dato: escríbela tú.");
+  } else if ((bateriaKwh = bateriaSugerida(g)) != null) {
+    bateriaAprox = true;
+    partes.push("Batería aproximada de esta versión, calculada con su autonomía y su consumo WLTP: compruébala.");
+    partes.push("Potencia de carga sin dato: escríbela tú.");
   } else {
     partes.push("Batería y potencia de carga sin dato: escríbelas tú.");
   }
-  partes.push(delFactor);
-  return { bateriaKwh, cargaMaxKw, factor, version: g.version ?? etiquetaTecnica(g), texto: partes.join(" ") };
+  // el grupo del C-HR+ de por defecto no es aproximado: su referencia sale de viajes reales
+  const textoReferencia = consumoRef == null ? "Consumo de referencia sin dato: escríbelo tú."
+    : idGrupo(g) === ID_DEFECTO ? `Sugerido: ${numeroCorto(consumoRef)} Wh/km, contrastado con viajes reales.`
+      : `Sugerido para tu coche: ${numeroCorto(consumoRef)} Wh/km, calculado con su consumo WLTP (aproximado).${referenciaBruta(g, P) > LIMITES.consumoRef[1] ? ` Es el máximo que admite la calculadora: tu coche probablemente gasta más y llegarás con menos batería de la que dice.` : ""}`;
+  return { bateriaKwh, bateriaAprox, cargaMaxKw, consumoRef, textoReferencia, version: g.version ?? etiquetaTecnica(g), texto: partes.join(" ") };
 }
 
 /** Los acabados que admite un grupo (lista cerrada de datos/coches_propios.json: p. ej. ["Advance"]); [] si no tiene (el campo no se ofrece). */
@@ -142,14 +205,43 @@ export function grupoDeFicha(indice, coche) {
 }
 
 /**
- * La ficha guardada con el factor de consumo de la lista (el del coche, que ahora es de solo lectura: el consumo WLTP del grupo ÷ 134). Una ficha de antes (`v` distinto de 2) guardaba
- * un factor escrito a mano: su ajuste es ese factor ÷ el del coche redondeado a un valor de la lista (×1 si no sale uno); una ficha nueva (`v: 2`) conserva su ajuste.
- * `guardada` es lo que había en el almacén. Sin factor en el grupo, la ficha queda como está.
+ * El consumo de referencia de la ficha cargada, según lo que había guardado (`guardada`) y el grupo del listado al que corresponde (su consumo sugerido, `referenciaDeGrupo`).
+ * `leerCoche` ya convirtió lo guardado (una ficha de antes trae un factor, no un consumo); aquí se decide si manda la lista:
+ *  - ficha v 3 con `consumoRefPropio`: el valor del usuario, que la lista no pisa nunca; sin él, sigue la sugerencia (que cambia si se actualiza la lista).
+ *  - ficha v 2: con ajuste distinto de ×1 es lo que el usuario calibró (180 × su factor guardado × su ajuste, ya convertido, propio); con ajuste ×1 o sin él, sigue la sugerencia.
+ *  - ficha de antes (sin `v`, con un factor escrito a mano): propio, salvo que coincida con lo que daba la lista entonces (180 × consumo WLTP ÷ 134 a 2 decimales).
+ * Sin sugerencia (el grupo no trae consumo WLTP) la ficha queda como está. Una ficha sin grupo (manual) no pasa por aquí: se queda con lo guardado.
  */
-export function conFactorDeLista(coche, guardada, grupo) {
-  const factor = datosDeGrupo(grupo).factor;
-  if (factor == null) return coche;
-  const { ajuste: _viejo, ...resto } = coche;
-  const ajuste = guardada?.v === 2 ? (coche.ajuste ?? AJUSTE_DEFECTO) : ajusteDeFactorViejo(guardada?.factor, factor);
-  return { ...resto, factor, ...(ajuste !== AJUSTE_DEFECTO ? { ajuste } : {}) };
+export function conReferenciaDeLista(coche, guardada, grupo, P) {
+  const sugerida = referenciaDeGrupo(grupo, P);
+  if (sugerida == null) return coche;
+  const { consumoRefPropio: _p, ...resto } = coche;
+  const sigueLaLista = { ...resto, consumoRef: sugerida };
+  if (guardada?.v === 3 || guardada?.v === 2) return coche.consumoRefPropio ? coche : sigueLaLista;
+  const factorDeAntes = Math.min(FACTOR_LIMITES[1], Math.max(FACTOR_LIMITES[0], Math.round((grupo.wh / CONSUMO_REF_WH_KM) * 100) / 100));
+  return coche.consumoRef === Math.round(consumoRefMotor(P) * factorDeAntes) ? sigueLaLista : { ...resto, consumoRef: coche.consumoRef, consumoRefPropio: true };
+}
+
+/** «Autonomía a 110 km/h: 400 km (72 kWh ÷ 180 Wh/km).»; null si falta la batería o el consumo, o no valen. */
+export function textoAutonomiaReferencia(bateriaKwh, consumoRef) {
+  const km = autonomiaReferencia(bateriaKwh, consumoRef);
+  return km == null ? null : `Autonomía a ${REF_VELOCIDAD_KMH} km/h: ${numeroCorto(km)} km (${numeroCorto(bateriaKwh)} kWh ÷ ${numeroCorto(consumoRef)} Wh/km).`;
+}
+
+/** Aviso (no impide guardar) bajo la batería escrita cuando no cuadra con la autonomía WLTP del grupo; null si cuadra o no se puede decir. */
+export function avisoBateria(g, bateriaKwh) {
+  return bateriaCuadra(g, bateriaKwh) === false ? `Con esta batería no cuadra la autonomía WLTP de tu coche (${numeroCorto(g.km)} km): compruébala.` : null;
+}
+
+/** Aviso (no impide guardar) si el consumo de referencia está fuera de lo habitual (RANGO_HABITUAL_CONSUMO); null si es habitual o no es un número. */
+export function avisoConsumo(consumoRef) {
+  const [min, max] = RANGO_HABITUAL_CONSUMO;
+  if (!(Number.isFinite(consumoRef) && consumoRef > 0) || (consumoRef >= min && consumoRef <= max)) return null;
+  return `Poco habitual: la mayoría de coches están entre ${min} y ${max} Wh/km. Compruébalo.`;
+}
+
+/** La línea viva bajo el consumo de referencia: el mismo valor en kWh/100 km, el aviso si es poco habitual y, si hay grupo, de dónde sale lo sugerido. null si no hay nada que decir. */
+export function textoEstadoConsumo(consumoRef, textoReferencia = null) {
+  const equivale = Number.isFinite(consumoRef) && consumoRef > 0 ? `Son ${numeroCorto(Math.round(consumoRef) / 10)} kWh/100 km.` : null;
+  return [equivale, avisoConsumo(consumoRef), textoReferencia].filter(Boolean).join(" ") || null;
 }

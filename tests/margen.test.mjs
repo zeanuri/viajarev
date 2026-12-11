@@ -112,7 +112,7 @@ test("las palancas dicen «llegas con X» con la batería al llegar y «no llega
   const xb = textosTrayecto(trayecto(b, evb), { minimo: 99 });
   const falta = Math.ceil(99 - evb.palancas.salirCon100.socFinCentral - 1e-9);
   assert.ok(sn(xb.palancas[0]).startsWith(`Saliendo con el 100 % no llegas, te faltaría ${falta} %`), xb.palancas[0]);
-  assert.match(sn(xb.palancas[0]), /\(no llegas con más frío y viento\)\.$/);
+  assert.match(sn(xb.palancas[0]), /\(no llegas con más frío y viento desfavorable\)\.$/);
 });
 
 test("gráfico: línea «margen 10 %» a todo lo ancho; el mínimo, un segmento corto al final y sin la línea ancha", () => {
@@ -157,7 +157,7 @@ test("la definición del veredicto son exactamente dos líneas", () => {
   const d = definicionVeredicto();
   assert.equal(d.length, 2);
   assert.deepEqual(d.map(sn), [
-    "Más frío y viento: 5 °C menos y 10 km/h más de viento de cara.",
+    "Más frío y viento desfavorable: 5 °C menos y 10 km/h más de viento de cara.",
     "Sin carga: llegas incluso así · Recomendada: solo con el tiempo previsto · Necesaria: no llegas.",
   ]);
   assert.ok(d[0].includes(`5${NB}°C`) && d[0].includes(`10${NB}km/h`));

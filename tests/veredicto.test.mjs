@@ -118,17 +118,17 @@ test("palancas: salirCon100 y masDespacio", () => {
   assert.ok(Math.abs(r.palancas.salirCon100.socMinAdverso - sim(a, 100, ADV).socMin) < 1e-9);
   assert.ok(Math.abs(r.palancas.salirCon100.socFinCentral - sim(a, 100).socFin) < 1e-9);
   assert.ok(Math.abs(r.palancas.salirCon100.socFinAdverso - sim(a, 100, ADV).socFin) < 1e-9);
-  assert.equal(r.palancas.masDespacio.menos, 10);     // 10 km/h menos en cada tramo de autovía y carretera (aquí, de 120 a 110)
-  assert.ok(Math.abs(r.palancas.masDespacio.socMinCentral - sim(a, a.soc0, {}, 110).socMin) < 1e-9);
-  assert.ok(Math.abs(r.palancas.masDespacio.socMinAdverso - sim(a, a.soc0, ADV, 110).socMin) < 1e-9);
-  assert.ok(Math.abs(r.palancas.masDespacio.socFinCentral - sim(a, a.soc0, {}, 110).socFin) < 1e-9);
-  assert.ok(Math.abs(r.palancas.masDespacio.socFinAdverso - sim(a, a.soc0, ADV, 110).socFin) < 1e-9);
+  assert.equal(r.palancas.masDespacio.pct, 10);       // un 10 % menos de velocidad en cada tramo de autovía y carretera (aquí, de 120 a 108)
+  assert.ok(Math.abs(r.palancas.masDespacio.socMinCentral - sim(a, a.soc0, {}, 120 * 0.9).socMin) < 1e-9);
+  assert.ok(Math.abs(r.palancas.masDespacio.socMinAdverso - sim(a, a.soc0, ADV, 120 * 0.9).socMin) < 1e-9);
+  assert.ok(Math.abs(r.palancas.masDespacio.socFinCentral - sim(a, a.soc0, {}, 120 * 0.9).socFin) < 1e-9);
+  assert.ok(Math.abs(r.palancas.masDespacio.socFinAdverso - sim(a, a.soc0, ADV, 120 * 0.9).socFin) < 1e-9);
   assert.ok(r.palancas.masDespacio.socMinCentral > r.central.socMin);          // ir más despacio ayuda
   assert.ok(r.palancas.salirCon100.socMinCentral > r.central.socMin);
-  // con crucero 90 también hay palanca (80 km/h), porque se mide contra el modo elegido
+  // con crucero 90 también hay palanca (81 km/h), porque se mide contra la velocidad elegida
   const lento = evaluarTrayecto(base({ crucero: 90, soc0: 5 }));
   assert.equal(lento.veredicto, "necesaria");
-  assert.ok(Math.abs(lento.palancas.masDespacio.socMinCentral - sim(base({ crucero: 90, soc0: 5 }), 5, {}, 80).socMin) < 1e-9);
+  assert.ok(Math.abs(lento.palancas.masDespacio.socMinCentral - sim(base({ crucero: 90, soc0: 5 }), 5, {}, 90 * 0.9).socMin) < 1e-9);
   assert.ok(lento.palancas.salirCon100);
   // sin tramos de autovía ni carretera que cambien (solo ciudad, o velocidad `v` fija) no hay palanca
   const ciudad = evaluarTrayecto(base({ tramos: tramosSinteticos(150, { clase: "urbana", vEstimada: 40 }), soc0: 5 }));
@@ -168,4 +168,38 @@ test("factorConsumo 1,2: un 20 % más de energía en un trayecto llano y menos b
 
 test("masa por encima de 2.520 kg lanza error", () => {
   assert.throws(() => masa(P, 8), /máxima/);
+});
+
+// ------------------------------------------------------------------------------------------------ «Salgo de vuelta con N %»
+
+test("socVuelta vacío (ausente, null) = exactamente lo de siempre: la vuelta sale con el socFin de la ida en cada escenario", () => {
+  const ida = base({ soc0: 90 });
+  const vuelta = base({ soc0: 90 });
+  const hoy = evaluarViaje({ ida, vuelta });
+  assert.deepEqual(evaluarViaje({ ida, vuelta, socVuelta: null }), hoy);
+  assert.deepEqual(evaluarViaje({ ida, vuelta, socVuelta: undefined }), hoy);
+  assert.equal(hoy.vuelta.central.socNodo[0], hoy.ida.central.socFin);
+  assert.equal(hoy.vuelta.adverso.socNodo[0], hoy.ida.adverso.socFin);
+});
+
+test("socVuelta N: la vuelta sale con N en los dos escenarios (el 0 también es un valor); la ida no cambia", () => {
+  const ida = base({ soc0: 90 });
+  const vuelta = base({ soc0: 90 });
+  const hoy = evaluarViaje({ ida, vuelta });
+  for (const n of [0, 35, 80, 100]) {
+    const v = evaluarViaje({ ida, vuelta, socVuelta: n });
+    assert.equal(v.vuelta.central.socNodo[0], n, `central con ${n}`);
+    assert.equal(v.vuelta.adverso.socNodo[0], n, `adverso con ${n}`);
+    assert.deepEqual(v.ida, hoy.ida);
+  }
+  // sin depender de la ida: la misma vuelta con otra batería de salida de la ida da lo mismo
+  const otraIda = evaluarViaje({ ida: base({ soc0: 40 }), vuelta, socVuelta: 80 });
+  assert.deepEqual(otraIda.vuelta, evaluarViaje({ ida, vuelta, socVuelta: 80 }).vuelta);
+  // y es el mismo cálculo que evaluar la vuelta suelta saliendo con N
+  assert.deepEqual(evaluarViaje({ ida, vuelta, socVuelta: 80 }).vuelta, evaluarTrayecto({ ...vuelta, soc0: 80 }));
+  // el veredicto sigue a N: con muy poco, carga necesaria; con el 100 %, sin carga
+  assert.equal(evaluarViaje({ ida, vuelta, socVuelta: 12 }).vuelta.veredicto, "necesaria");
+  assert.equal(evaluarViaje({ ida, vuelta, socVuelta: 100 }).vuelta.veredicto, "sin_carga");
+  // sin vuelta, socVuelta no hace nada
+  assert.equal(evaluarViaje({ ida, socVuelta: 80 }).vuelta, null);
 });

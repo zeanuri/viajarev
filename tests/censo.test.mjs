@@ -14,7 +14,8 @@ import { evaluarTrayecto } from "../js/veredicto.js";
 import { PAGOS, PAGO_DEFECTO, MIN_POR_PARADA, MARGEN_EMPATE_MIN, TOPE_CARGA } from "../js/contrato.js";
 import { leerGuardado } from "../js/formulario.js";
 import { leerArgumentos, pagoDeArgumentos } from "../cli/calcular.mjs";
-import { planificar, alternativas, distanciaKm, precioDe } from "../js/carga.js";
+import { planificar, alternativas, distanciaKm, precioDe, tarifaDe } from "../js/carga.js";
+import { precioMaximo } from "../js/precios.js";
 import { planificarViaje, cargarDatosCarga } from "../js/calculo.js";
 import { indexarOperadores, casarOperador, preciosDeOperador, cargadoresDeCenso, normalizar, PREFIJO_ID_CENSO } from "../js/censo.js";
 import { leerDatex, agruparEstaciones, procesarCenso, nombreCorto, comprobarDescarga, URL_DGT } from "../tools/censo.mjs";
@@ -250,7 +251,8 @@ test("precios aproximados: media de los sitios de la tabla por operador; sin pre
   const p = (marca) => preciosDeOperador(INDICE.porMarca.get(marca), INDICE);
   assert.deepEqual(p("Acciona"), { directo: 0.59, toyota_go: 0.59, toyota_active: 0.55, toyota_activeplus: 0.53, zunder_app: null, tesla_app: null }, "media de IKEA y Donde Aurelio");
   assert.deepEqual(p("Endesa"), { directo: 0.43, toyota_go: 0.43, toyota_active: 0.37, toyota_activeplus: 0.32, zunder_app: null, tesla_app: null });
-  assert.deepEqual(p("Zunder"), { directo: 0.55, toyota_go: 0.77, toyota_active: 0.73, toyota_activeplus: 0.69, zunder_app: 0.55, tesla_app: null });
+  // Zunder: su app es un solo precio aproximado (0,69; cambia cada día) y el pago directo, el mismo
+  assert.deepEqual(p("Zunder"), { directo: 0.69, toyota_go: 0.77, toyota_active: 0.73, toyota_activeplus: 0.69, zunder_app: 0.69, tesla_app: null });
   // operador de la tarjeta sin ningún precio: el de por defecto (media de toda la tabla)
   assert.deepEqual(OPERADORES.porDefecto, { toyota_go: 0.65, toyota_active: 0.58, toyota_activeplus: 0.53 });
   assert.deepEqual(p("TotalEnergies"), { directo: 0.65, toyota_go: 0.65, toyota_active: 0.58, toyota_activeplus: 0.53, zunder_app: null, tesla_app: null });
@@ -367,7 +369,7 @@ test("textos: «sin revisar» al final, «≈» en el precio de la parada, en la
   const parada = textoParada(plan.paradas[0], 100);
   assert.match(sn(parada.texto), /^Cargador censo \(Repsol\) · 350 kW · 4 cargadores · km \d+ de 100 · .* · ≈ \d+,\d\d € · sin revisar$/);
   assert.match(sn(parada.detalle), /≈ \d+,\d\d € · sin revisar$/);
-  assert.match(sn(textoTotales(plan)), /^1 parada · viaje .* \(cargando .*\) · ≈ \d+,\d\d €$/);
+  assert.match(sn(textoTotales(plan)), /^1 parada · viaje .* \(cargando .*\) · ≈ \d+,\d\d € · llegada hacia las \d\d:\d\d$/);
   assert.ok(usaCenso(plan));
   // una lista revisada: sin «≈» ni «sin revisar»
   const rev = planificar(caso([estacion("rev", km)]));
@@ -474,7 +476,10 @@ test("pago directo: el publicado si hay dato real; si no, la app de Tesla en un 
   const directo = censo.map((c) => precioDe(c, "directo"));
   assert.ok(directo.every((x) => x > 0), directo.join(" "));
   assert.equal(directo[1], OPERADORES.operadores.find((o) => o.marca === "Tesla").preciosAprox.tesla_app, "Tesla: su app");
-  assert.equal(directo[2], OPERADORES.operadores.find((o) => o.marca === "Zunder").preciosAprox.zunder_app, "Zunder: su app");
+  const zunderApp = OPERADORES.operadores.find((o) => o.marca === "Zunder").preciosAprox.zunder_app;
+  assert.equal(zunderApp, 0.69, "Zunder: un solo precio aproximado");
+  assert.equal(directo[2], zunderApp, "Zunder: su app");
+  assert.equal(tarifaDe(censo[2], "directo"), zunderApp, "Zunder: la tarifa de su app");
   assert.equal(directo[3], OPERADORES.porDefecto.toyota_go, "Carrefour no acepta la tarjeta: el de por defecto");
   // todas las estaciones del censo con operador conocido valen con pago directo, Tesla incluido
   const todas = cargadoresDeCenso(leer("datos/censo.json"), INDICE);
@@ -497,7 +502,7 @@ test("pago directo: el precio va siempre con «≈» en paradas, alternativas y 
   const parada = textoParada(plan.paradas[0], 100);
   assert.match(sn(parada.texto), /· ≈ \d+,\d\d €$/, "es de la lista revisada: «≈» pero sin «sin revisar»");
   assert.ok(!/sin revisar/.test(parada.texto));
-  assert.match(sn(textoTotales(plan)), /· ≈ \d+,\d\d €$/);
+  assert.match(sn(textoTotales(plan)), /· ≈ \d+,\d\d € · llegada hacia las \d\d:\d\d$/);
   const alt = alternativas(plan, 0, cfg);
   assert.ok(alt.length >= 1 && alt.every((a) => a.precioAprox === true));
   assert.match(sn(textoAlternativa(alt[0])), /· ≈ 0,60 €\/kWh$/);
@@ -585,5 +590,5 @@ test("«Proponer un cargador que falta» (pie) y la frase de privacidad; las par
   const app = readFileSync(join(raiz, "js", "app.js"), "utf8");
   assert.equal(TEXTO_INFORMAR, "Contar cómo funciona este cargador");
   assert.match(app, /enlaceInforme\(estadoPlan\[t\.id\]\.paradas\[i\]\.cargador/);
-  assert.match(app, /enlaceInforme\(a\.cargador, a\.precio, a\.precioAprox\)/);
+  assert.match(app, /enlaceInforme\(a\.cargador, a\.precio, a\.precioAprox, a\.precioFranja, a\.precioRango\)/);
 });

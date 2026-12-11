@@ -132,17 +132,20 @@
       "toyota_go": 0.77,
       "toyota_active": 0.73,
       "toyota_activeplus": 0.69,
-      "zunder_app": 0.55,
+      "zunder_app": 0.69,
       "tesla_app": null
     },
     "tesla": null,
     "fechaPrecios": {
       "toyota": "2026-11-27",
-      "zunder_app": "2026-03"
+      "zunder_app": "2026-12"
     },
+    "preciosVariables": [
+      "zunder_app"
+    ],
     "fuenteCoordenadas": "https://www.zunder.com/estaciones-de-carga-a1/",
     "comprobado": "Pin de Zunder en Google Maps (Polígono Cantarranas, Pancorbo; Nominatim inverso). Sin nodo propio en OSM.",
-    "notas": "Zunder dice «salida 57» de la AP-1; la tabla Toyota dice «km 57»."
+    "notas": "Zunder dice «salida 57» de la AP-1; la tabla Toyota dice «km 57». Precio de la app de Zunder aproximado: cambia cada día y según la hora (ver la nota de operadores.json)."
   },
   {
     "id": "zunder-el-alfoz",
@@ -157,17 +160,20 @@
       "toyota_go": 0.77,
       "toyota_active": 0.73,
       "toyota_activeplus": 0.69,
-      "zunder_app": 0.55,
+      "zunder_app": 0.69,
       "tesla_app": null
     },
     "tesla": null,
     "fechaPrecios": {
       "toyota": "2026-11-27",
-      "zunder_app": "2026-03"
+      "zunder_app": "2026-12"
     },
+    "preciosVariables": [
+      "zunder_app"
+    ],
     "fuenteCoordenadas": "https://www.zunder.com/estaciones-de-carga-a1/",
     "comprobado": "Pin de Zunder en Google Maps, en el restaurante El Alfoz. Sin nodo propio en OSM.",
-    "notas": "Tomas y potencia no coinciden entre fuentes: 6-14 CCS y 340-360 kW; la tabla Toyota da 14 y 360. Zunder escribe «km 233» y «junto al punto kilométrico 232»."
+    "notas": "Tomas y potencia no coinciden entre fuentes: 6-14 CCS y 340-360 kW; la tabla Toyota da 14 y 360. Zunder escribe «km 233» y «junto al punto kilométrico 232». Precio de la app de Zunder aproximado: cambia cada día y según la hora (ver la nota de operadores.json)."
   },
   {
     "id": "villagonzalo-abadesa",
@@ -230,17 +236,20 @@
       "toyota_go": 0.77,
       "toyota_active": 0.73,
       "toyota_activeplus": 0.69,
-      "zunder_app": 0.55,
+      "zunder_app": 0.69,
       "tesla_app": null
     },
     "tesla": null,
     "fechaPrecios": {
       "toyota": "2026-11-27",
-      "zunder_app": "2026-03"
+      "zunder_app": "2026-12"
     },
+    "preciosVariables": [
+      "zunder_app"
+    ],
     "fuenteCoordenadas": "https://www.openstreetmap.org/node/7714723016",
     "comprobado": "Nodo OSM de Zunder (8 CCS, 400 kW) cruzado con el pin de Zunder en Google Maps (41.62344,-3.68753): menos de 5 m.",
-    "notas": "El Supercargador Tesla de Fuentespina está a 30 m. Tabla Tesla/Zunder: 360-400 kW; Toyota y OSM dan 400."
+    "notas": "El Supercargador Tesla de Fuentespina está a 30 m. Tabla Tesla/Zunder: 360-400 kW; Toyota y OSM dan 400. Precio de la app de Zunder aproximado: cambia cada día y según la hora (ver la nota de operadores.json)."
   },
   {
     "id": "aranda-rafael-alberti",
@@ -399,17 +408,20 @@
       "toyota_go": 0.77,
       "toyota_active": 0.73,
       "toyota_activeplus": 0.69,
-      "zunder_app": 0.55,
+      "zunder_app": 0.69,
       "tesla_app": null
     },
     "tesla": null,
     "fechaPrecios": {
       "toyota": "2026-11-27",
-      "zunder_app": "2026-03"
+      "zunder_app": "2026-12"
     },
+    "preciosVariables": [
+      "zunder_app"
+    ],
     "fuenteCoordenadas": "https://www.openstreetmap.org/node/13119347905",
     "comprobado": "Nodo OSM de recarga con 4 puntos, a 50 m de la panadería M. Sanz, que Zunder nombra como sitio (Overpass). El enlace de Google Maps de Zunder no resolvió.",
-    "notas": null
+    "notas": "Precio de la app de Zunder aproximado: cambia cada día y según la hora (ver la nota de operadores.json)."
   },
   {
     "id": "boceguillas-hostal-rya",
@@ -496,17 +508,20 @@
       "toyota_go": 0.77,
       "toyota_active": 0.73,
       "toyota_activeplus": 0.69,
-      "zunder_app": 0.55,
+      "zunder_app": 0.69,
       "tesla_app": null
     },
     "tesla": null,
     "fechaPrecios": {
       "toyota": "2026-11-27",
-      "zunder_app": "2026-03"
+      "zunder_app": "2026-12"
     },
+    "preciosVariables": [
+      "zunder_app"
+    ],
     "fuenteCoordenadas": "https://nominatim.openstreetmap.org/search?q=BM+Ensanche+de+Vallecas&format=jsonv2",
     "comprobado": "Posición del supermercado BM (Nominatim); los 4 CCS de Zunder están en su aparcamiento subterráneo. Sin nodo en OSM: sin verificar el poste.",
-    "notas": "No es el hub de la M-40. Accesible solo en horario del supermercado."
+    "notas": "No es el hub de la M-40. Accesible solo en horario del supermercado. Precio de la app de Zunder aproximado: cambia cada día y según la hora (ver la nota de operadores.json)."
   },
   {
     "id": "madrid-vallecas-moeve",
@@ -680,16 +695,19 @@
       "toyota_go": null,
       "toyota_active": null,
       "toyota_activeplus": null,
-      "zunder_app": 0.55,
+      "zunder_app": 0.69,
       "tesla_app": null
     },
     "tesla": null,
     "fechaPrecios": {
-      "zunder_app": "2026-03"
+      "zunder_app": "2026-12"
     },
+    "preciosVariables": [
+      "zunder_app"
+    ],
     "fuenteCoordenadas": "https://www.zunder.com/estaciones-de-carga-a1/",
     "comprobado": "Pin de Zunder en Google Maps; a 120 m del área OSM de Endesa de la misma calle Vendimia.",
-    "notas": "Una sola máquina rápida (120 kW, 2 CCS) más una de 22 kW tipo 2. Zunder entra en la tarjeta Toyota, pero este sitio no estaba en la consulta del 27-nov: sin precio Toyota."
+    "notas": "Una sola máquina rápida (120 kW, 2 CCS) más una de 22 kW tipo 2. Zunder entra en la tarjeta Toyota, pero este sitio no estaba en la consulta del 27-nov: sin precio Toyota. Precio de la app de Zunder aproximado: cambia cada día y según la hora (ver la nota de operadores.json)."
   },
   {
     "id": "zunder-vallecas-m40",
@@ -704,15 +722,18 @@
       "toyota_go": null,
       "toyota_active": null,
       "toyota_activeplus": null,
-      "zunder_app": 0.55,
+      "zunder_app": 0.47,
       "tesla_app": null
     },
     "tesla": null,
     "fechaPrecios": {
-      "zunder_app": "2026-03"
+      "zunder_app": "2026-12"
     },
+    "preciosVariables": [
+      "zunder_app"
+    ],
     "fuenteCoordenadas": "https://www.openstreetmap.org/node/11917583606",
     "comprobado": "Nodo OSM de Zunder cruzado con las coordenadas incrustadas en el mapa de la web de Zunder (40.37095,-3.64191): 10 m.",
-    "notas": "El mayor hub de Zunder en Madrid (28 CCS a 400 kW). La consulta Toyota del 27-nov no lo mostró: sin precio Toyota."
+    "notas": "El mayor hub de Zunder en Madrid (28 CCS a 400 kW). La consulta Toyota del 27-nov no lo mostró: sin precio Toyota. Precio de la app de Zunder aproximado: cambia cada día y según la hora (ver la nota de operadores.json)."
   }
 ]

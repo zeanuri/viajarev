@@ -3,10 +3,10 @@
 //
 // El coche se identifica con tres datos obligatorios (Marca, Modelo y Versión), el año de matriculación (opcional en la ficha manual) y, si se eligió
 // de la lista de vehículos matriculados en España (datos/vehiculos_es.json), el `id` de su grupo; el nombre que se muestra es «Marca Modelo Versión Año».
-// Se completa con tres números: batería disponible (kWh; es lo que la app toma como el 100 %), factor de consumo (el `factorConsumo` del
-// motor: 1 = como un C-HR+) y potencia máxima de carga rápida (kW). El resto de la física sigue siendo la del C-HR+.
+// Se completa con tres números: batería disponible (kWh; es lo que la app toma como el 100 %), consumo de referencia (Wh/km a 110 km/h constantes, en llano, a 23 °C y sin viento;
+// de él sale el `factorConsumo` del motor: consumo de referencia ÷ el del motor, ver `consumoRefMotor`) y potencia máxima de carga rápida (kW). El resto de la física sigue siendo la del C-HR+.
 import { PREFIJO } from "./contrato.js";
-import { leerNumero } from "./vista.js";
+import { consumoLlano } from "./motor.js";
 
 /** Clave de localStorage de la ficha (con el prefijo de la app: el origen lo comparten todas las páginas del usuario). */
 export const CLAVE_COCHE = `${PREFIJO}coche:v1`;
@@ -24,58 +24,61 @@ export const ACABADO_MAX = 40;
 /** Años de matriculación que vale la ficha manual (opcional). */
 export const ANIO_MIN = 2000;
 export const ANIO_MAX = 2100;
-export const FACTOR_DEFECTO = 1;
-/**
- * Consumo de referencia del C-HR+, en Wh/km: 134, el consumo WLTP del grupo de 605 km (Electric 250) en los microdatos de matriculaciones de la DGT (septiembre
- * de 2026; Toyota España da lo mismo en su configurador, 28-nov-2026). El factor de consumo de un coche de la lista es su consumo WLTP (DGT) entre este.
- */
+/** Consumo WLTP (Wh/km, DGT) del grupo del C-HR+ Electric 250 de 605 km: 134 (microdatos de matriculaciones de la DGT, septiembre de 2026; Toyota España da lo mismo en su configurador, 28-nov-2026). Es el divisor con el que se calculó el factor de consumo de las fichas de antes (WLTP ÷ 134) y con el que se sugiere la referencia de Toyota, Lexus y Subaru. */
 export const CONSUMO_REF_WH_KM = 134;
 /** Potencia máxima de la curva de datos/curva_carga.json (la del C-HR+): la de la ficha escala la curva respecto de ella. */
 export const CARGA_MAX_CURVA_KW = 150;
 export const CARGA_MAX_DEFECTO_KW = CARGA_MAX_CURVA_KW;
 
+/** Condiciones del consumo de referencia (usuario, 11-dic-2026): velocidad constante (km/h), en llano, a esta temperatura (°C) y sin viento. */
+export const REF_VELOCIDAD_KMH = 110;
+export const REF_TEMPERATURA_C = 23;
+const cacheRef = new WeakMap();
 /**
- * Factor de consumo de un coche a partir de su consumo WLTP (Wh/km, el de la DGT): consumo ÷ CONSUMO_REF_WH_KM, redondeado a 2 decimales y acotado a
- * LIMITES.factor (0,5 a 2). null si no hay consumo (no es un número positivo).
+ * El consumo de referencia del motor, en Wh/km enteros: lo que gasta el C-HR+ de `P` a REF_VELOCIDAD_KMH constantes, en llano, a REF_TEMPERATURA_C y sin viento (hoy 180). Es el
+ * valor con el que el motor da factorConsumo = 1: el consumo de referencia de una ficha dividido por este es el `factorConsumo` que usa el cálculo. Se redondea a entero
+ * (17,99999 kWh/100 km → 180) y se divide por el redondeado para que el coche por defecto dé exactamente 1.
  */
-export function factorDeConsumo(whKm) {
-  if (!finito(whKm) || !(whKm > 0)) return null;
-  const [min, max] = LIMITES.factor;
-  return Math.min(max, Math.max(min, Math.round((whKm / CONSUMO_REF_WH_KM) * 100) / 100));
+export function consumoRefMotor(P) {
+  if (!cacheRef.has(P)) cacheRef.set(P, Math.round(consumoLlano(P, REF_VELOCIDAD_KMH, REF_TEMPERATURA_C) * 10));
+  return cacheRef.get(P);
 }
+/** El `factorConsumo` del motor para un consumo de referencia (Wh/km): consumoRef ÷ consumoRefMotor(P). */
+export const factorDeReferencia = (consumoRef, P) => consumoRef / consumoRefMotor(P);
+/** El `factorConsumo` de la ficha; 1 sin ficha. */
+export const factorDeCoche = (coche, P) => (coche && Number.isFinite(coche.consumoRef) ? factorDeReferencia(coche.consumoRef, P) : 1);
 
 /**
- * Ajuste por la experiencia del usuario (28-nov): el factor de consumo del coche (`factor`, que sale del consumo WLTP de la lista y es de solo lectura) se multiplica por un
- * ajuste de la lista cerrada ×0,75 … ×1,25 en saltos de 0,05 (×1 = sin ajuste, por defecto). El factor que usa el cálculo es `factorUsado`.
+ * La manera de antes de dar el consumo, que la línea de órdenes sigue aceptando (`--factor`, `--ajuste`) y que las fichas guardadas antes del 11-dic-2026 traían: un factor de consumo
+ * (1 = como el C-HR+) entre FACTOR_LIMITES y un ajuste ×0,75 … ×1,25 en saltos de 0,05 que lo multiplica. El factor que usa el cálculo es `factorUsado`.
  */
+export const FACTOR_LIMITES = [0.5, 2];
 export const AJUSTES = Array.from({ length: 11 }, (_, i) => Math.round((0.75 + 0.05 * i) * 100) / 100);
 export const AJUSTE_DEFECTO = 1;
 /** El ajuste de la lista más cercano a `x` si `x` es uno de ellos (con tolerancia de redondeo); si no, null. */
 export const ajusteValido = (x) => (typeof x === "number" && Number.isFinite(x) ? AJUSTES.find((a) => Math.abs(a - x) < 1e-6) ?? null : null);
-/** El factor que usa el cálculo: factor del coche × ajuste, a 2 decimales y acotado a LIMITES.factor (0,5 a 2). */
+/** El factor que usa el cálculo en la manera de antes: factor × ajuste, a 2 decimales y acotado a FACTOR_LIMITES (0,5 a 2). */
 export function factorUsado({ factor, ajuste = AJUSTE_DEFECTO }) {
   const f = Math.round(factor * (ajusteValido(ajuste) ?? AJUSTE_DEFECTO) * 100) / 100;
-  return Math.min(LIMITES.factor[1], Math.max(LIMITES.factor[0], f));
-}
-/**
- * El ajuste de una ficha de antes, que guardaba un factor escrito a mano: factor guardado ÷ factor del coche, redondeado a un valor de la lista; si sale fuera de la lista o
- * no se puede calcular, ×1.
- */
-export function ajusteDeFactorViejo(factorGuardado, factorCoche) {
-  if (!finito(factorGuardado) || !finito(factorCoche) || !(factorCoche > 0)) return AJUSTE_DEFECTO;
-  const r = Math.round(factorGuardado / factorCoche / 0.05) * 0.05;
-  return ajusteValido(Math.round(r * 100) / 100) ?? AJUSTE_DEFECTO;
+  return Math.min(FACTOR_LIMITES[1], Math.max(FACTOR_LIMITES[0], f));
 }
 
-/** Rangos válidos [mínimo, máximo] de cada dato numérico. */
+/**
+ * Consumo de referencia habitual (decisión del usuario, 11-dic): de 130 a 280 Wh/km cubre el 99,2 % de las matriculaciones de la lista. Fuera de él la ficha avisa
+ * («poco habitual») pero lo acepta: no es un límite (una furgoneta o un SUV grande pasan de 280, y en invierno se puede querer más).
+ */
+export const RANGO_HABITUAL_CONSUMO = [130, 280];
+
+/** Rangos válidos [mínimo, máximo] de cada dato numérico. `consumoRef`: Wh/km enteros, de 90 a 360 (= factorConsumo de 0,5 a 2 sobre los 180 del motor: solo para cazar erratas). Lo habitual es RANGO_HABITUAL_CONSUMO. */
 export const LIMITES = {
   bateriaKwh: [15, 200],
-  factor: [0.5, 2],
+  consumoRef: [90, 360],
   cargaMaxKw: [20, 400],
 };
 
-const ETIQUETAS = { bateriaKwh: "Batería disponible", factor: "Factor de consumo", cargaMaxKw: "Potencia máxima de carga rápida" };
-const CAMPO_DE = { bateriaKwh: "bateria", factor: "factor", cargaMaxKw: "carga" };
+const ETIQUETAS = { bateriaKwh: "Batería disponible", consumoRef: "Consumo de referencia", cargaMaxKw: "Potencia máxima de carga rápida" };
+const CAMPO_DE = { bateriaKwh: "bateria", consumoRef: "consumo", cargaMaxKw: "carga" };
+const UNIDAD_DE = { consumoRef: " Wh/km" };
 /** Los tres datos de identidad: etiqueta y «obligatoria» con su género. */
 const IDENTIDAD = { marca: ["Marca", "obligatoria"], modelo: ["Modelo", "obligatorio"], version: ["Versión", "obligatoria"] };
 
@@ -116,16 +119,16 @@ export const nombreCoche = ({ marca, modelo, version, anio }) => [marca, modelo,
 
 // Una ficha con su forma de siempre (y su nombre derivado): todas las funciones la construyen aquí, así dos fichas iguales dan el mismo JSON
 // El acabado va aparte y solo si lo hay: el `nombre` (que viaja a los cálculos y al correo del cargador) no lo lleva
-// El ajuste va aparte y solo si no es ×1 (como el acabado)
-const armar = ({ marca, modelo, version, anio = null, id = null, acabado = "", ajuste = AJUSTE_DEFECTO, bateriaKwh, factor, cargaMaxKw }) =>
-  ({ marca, modelo, version, anio: anioValido(anio), id: idValido(id), ...(acabadoValido(acabado) ? { acabado: acabadoValido(acabado) } : {}), ...(ajusteValido(ajuste) != null && ajusteValido(ajuste) !== AJUSTE_DEFECTO ? { ajuste: ajusteValido(ajuste) } : {}), nombre: nombreCoche({ marca, modelo, version, anio }), bateriaKwh, factor, cargaMaxKw });
+// `consumoRefPropio` va aparte y solo si es true: el consumo de referencia es del usuario y no el que sugiere la lista (como el acabado)
+const armar = ({ marca, modelo, version, anio = null, id = null, acabado = "", bateriaKwh, consumoRef, consumoRefPropio = false, cargaMaxKw }) =>
+  ({ marca, modelo, version, anio: anioValido(anio), id: idValido(id), ...(acabadoValido(acabado) ? { acabado: acabadoValido(acabado) } : {}), nombre: nombreCoche({ marca, modelo, version, anio }), bateriaKwh, consumoRef, ...(consumoRefPropio === true ? { consumoRefPropio: true } : {}), cargaMaxKw });
 
 /**
  * La ficha por defecto: el Toyota C-HR+ Electric 250 de 2026 (el grupo `ID_DEFECTO` de la lista). La batería es la útil de vehiculo.json (`P.bateria_util`). Es
  * lo que sale preseleccionado la primera vez (los datos de identidad siguen siendo obligatorios) y lo que usa la línea de órdenes sin flags; no es una ficha guardada.
  */
 export function cocheDefecto(P) {
-  return armar({ marca: MARCA_DEFECTO, modelo: MODELO_DEFECTO, version: VERSION_DEFECTO, anio: ANIO_DEFECTO, id: ID_DEFECTO, bateriaKwh: P.bateria_util, factor: FACTOR_DEFECTO, cargaMaxKw: CARGA_MAX_DEFECTO_KW });
+  return armar({ marca: MARCA_DEFECTO, modelo: MODELO_DEFECTO, version: VERSION_DEFECTO, anio: ANIO_DEFECTO, id: ID_DEFECTO, bateriaKwh: P.bateria_util, consumoRef: consumoRefMotor(P), cargaMaxKw: CARGA_MAX_DEFECTO_KW });
 }
 
 /**
@@ -135,11 +138,27 @@ export function cocheDefecto(P) {
 export const hayFicha = (g) => Boolean(g) && typeof g === "object" && !Array.isArray(g)
   && Boolean(textoValido(g.marca)) && Boolean(textoValido(g.modelo)) && Boolean(textoValido(g.version));
 
-/** Lo que se guarda de una ficha (el nombre se deriva, no se guarda; `anio` e `id` solo si los tiene: las fichas de antes no los traen y se leen como manuales). */
+/**
+ * Lo que se guarda de una ficha (v 3; el nombre se deriva, no se guarda; `anio` e `id` solo si los tiene: las fichas de antes no los traen y se leen como manuales;
+ * `consumoRefPropio` solo si es true). La v 2 guardaba `factor` y `ajuste` en lugar de `consumoRef`: `leerCoche` las convierte.
+ */
 export const guardadoDeCoche = (coche) => ({
-  v: 2, marca: coche.marca, modelo: coche.modelo, version: coche.version, ...(coche.anio != null ? { anio: coche.anio } : {}), ...(coche.id ? { id: coche.id } : {}), ...(coche.acabado ? { acabado: coche.acabado } : {}), ...(coche.ajuste ? { ajuste: coche.ajuste } : {}),
-  bateriaKwh: coche.bateriaKwh, factor: coche.factor, cargaMaxKw: coche.cargaMaxKw,
+  v: 3, marca: coche.marca, modelo: coche.modelo, version: coche.version, ...(coche.anio != null ? { anio: coche.anio } : {}), ...(coche.id ? { id: coche.id } : {}), ...(coche.acabado ? { acabado: coche.acabado } : {}),
+  bateriaKwh: coche.bateriaKwh, consumoRef: coche.consumoRef, ...(coche.consumoRefPropio ? { consumoRefPropio: true } : {}), cargaMaxKw: coche.cargaMaxKw,
 });
+
+/**
+ * El consumo de referencia de lo guardado → { consumoRef, consumoRefPropio } (null si no hay nada válido). v 3: el guardado. v 2 (guardaba `factor` y `ajuste`): 180 × el factor
+ * guardado × el ajuste, tal cual estaba guardado (es lo que el usuario calibró); propio solo si el ajuste no era ×1. Antes de la v 2 (un factor escrito a mano): 180 × el factor,
+ * propio (la lista decide después si coincidía con lo que ella daba: `conReferenciaDeLista`). El 180 es `consumoRefMotor(P)`; el resultado se acota a LIMITES.consumoRef.
+ */
+function referenciaGuardada(g, P) {
+  if (enRango("consumoRef", g.consumoRef)) return { consumoRef: Math.round(g.consumoRef), consumoRefPropio: g.consumoRefPropio === true };
+  if (!finito(g.factor) || g.factor < FACTOR_LIMITES[0] || g.factor > FACTOR_LIMITES[1]) return null;
+  const ajuste = g.v === 2 ? ajusteValido(g.ajuste) ?? AJUSTE_DEFECTO : AJUSTE_DEFECTO;
+  const [min, max] = LIMITES.consumoRef;
+  return { consumoRef: Math.min(max, Math.max(min, Math.round(consumoRefMotor(P) * g.factor * ajuste))), consumoRefPropio: g.v !== 2 || ajuste !== AJUSTE_DEFECTO };
+}
 
 /**
  * Lee la ficha guardada con desconfianza: un dato que falta o no vale (texto vacío o largo, número fuera de rango o no numérico) se sustituye por
@@ -153,9 +172,11 @@ export function leerCoche(g, P) {
   const ninguna = validos === 0; // sin nada de identidad (ficha rota o de la primera versión): es la de por defecto, con su año y su id; con parte, un coche a mano
   // con la identidad completa se conserva el año y el id de la lista (si los tiene: una ficha de antes es manual); si falta algo, lo que falte es el de por defecto
   const c = identidad
-    ? { marca: textoValido(g.marca), modelo: textoValido(g.modelo), version: textoValido(g.version), anio: anioValido(g.anio), id: idValido(g.id), acabado: g.acabado, ajuste: g.v === 2 ? g.ajuste : AJUSTE_DEFECTO }
+    ? { marca: textoValido(g.marca), modelo: textoValido(g.modelo), version: textoValido(g.version), anio: anioValido(g.anio), id: idValido(g.id), acabado: g.acabado }
     : { marca: textoValido(g.marca) || d.marca, modelo: textoValido(g.modelo) || d.modelo, version: textoValido(g.version) || d.version, anio: ninguna ? d.anio : null, id: ninguna ? d.id : null };
-  for (const k of Object.keys(LIMITES)) c[k] = enRango(k, g[k]) ? g[k] : d[k];
+  for (const k of ["bateriaKwh", "cargaMaxKw"]) c[k] = enRango(k, g[k]) ? g[k] : d[k];
+  // el consumo de referencia: lo guardado (v 3), o convertido del factor y el ajuste de una ficha de antes; si no vale nada, el de por defecto
+  Object.assign(c, referenciaGuardada(g, P) ?? { consumoRef: d.consumoRef, consumoRefPropio: false });
   return armar(c);
 }
 
@@ -163,27 +184,27 @@ const txt = (x) => String(x).replace(".", ",");
 
 /**
  * Valida los números de la ficha (los de la ficha y los de los flags de la línea de órdenes): ya leídos (null = vacío, NaN = no es un número).
- * Vacío o fuera de rango es un error (no se sustituye en silencio). → { valores: { bateriaKwh, factor, cargaMaxKw }, errores: [{ campo, texto }] }
+ * Vacío o fuera de rango es un error (no se sustituye en silencio). → { valores: { bateriaKwh, consumoRef, cargaMaxKw }, errores: [{ campo, texto }] }
  */
-export function validarNumeros({ bateriaKwh, factor, cargaMaxKw }) {
+export function validarNumeros({ bateriaKwh, consumoRef, cargaMaxKw }) {
   const errores = [];
   const valores = {};
-  const dato = { bateriaKwh, factor, cargaMaxKw };
+  const dato = { bateriaKwh, consumoRef, cargaMaxKw };
   for (const k of Object.keys(LIMITES)) {
     const x = dato[k];
     const [min, max] = LIMITES[k];
-    if (!finito(x)) errores.push({ campo: CAMPO_DE[k], texto: `${ETIQUETAS[k]}: pon un número entre ${txt(min)} y ${txt(max)}.` });
-    else if (!enRango(k, x)) errores.push({ campo: CAMPO_DE[k], texto: `${ETIQUETAS[k]}: tiene que estar entre ${txt(min)} y ${txt(max)}.` });
-    else valores[k] = x;
+    if (!finito(x)) errores.push({ campo: CAMPO_DE[k], texto: `${ETIQUETAS[k]}: pon un número entre ${txt(min)} y ${txt(max)}${UNIDAD_DE[k] ?? ""}.` });
+    else if (!enRango(k, x)) errores.push({ campo: CAMPO_DE[k], texto: `${ETIQUETAS[k]}: tiene que estar entre ${txt(min)} y ${txt(max)}${UNIDAD_DE[k] ?? ""}.` });
+    else valores[k] = k === "consumoRef" ? Math.round(x) : x; // el consumo de referencia es entero (Wh/km)
   }
   return { valores, errores };
 }
 
 /**
  * Valida lo que escribe el usuario en la ficha: Marca, Modelo y Versión obligatorios (recortados, de 1 a TEXTO_MAX caracteres) y los tres números.
- * → { coche, errores: [{ campo: "marca" | "modelo" | "version" | "anio" | "acabado" | "ajuste" | "bateria" | "factor" | "carga", texto }] }; `coche` es null si hay errores.
+ * → { coche, errores: [{ campo: "marca" | "modelo" | "version" | "anio" | "acabado" | "bateria" | "consumo" | "carga", texto }] }; `coche` es null si hay errores.
  */
-export function validarCoche({ marca, modelo, version, anio = null, id = null, acabado = "", ajuste = AJUSTE_DEFECTO, bateriaKwh, factor, cargaMaxKw }) {
+export function validarCoche({ marca, modelo, version, anio = null, id = null, acabado = "", bateriaKwh, consumoRef, consumoRefPropio = false, cargaMaxKw }) {
   const errores = [];
   const ident = { marca, modelo, version };
   for (const campo of Object.keys(IDENTIDAD)) {
@@ -194,12 +215,10 @@ export function validarCoche({ marca, modelo, version, anio = null, id = null, a
   if (anio !== null && anioValido(anio) === null) errores.push({ campo: "anio", texto: `Año: pon un año entre ${ANIO_MIN} y ${ANIO_MAX}, o déjalo vacío.` });
   // el acabado es opcional y libre; solo se le pide que no sea largo
   if (limpiarTexto(acabado).length > ACABADO_MAX) errores.push({ campo: "acabado", texto: `Acabado: como mucho ${ACABADO_MAX} caracteres.` });
-  // el ajuste es de una lista cerrada (×0,75 a ×1,25 en saltos de 0,05)
-  if (ajusteValido(ajuste) === null) errores.push({ campo: "ajuste", texto: "Ajuste por tu experiencia: elige uno de la lista (de ×0,75 a ×1,25)." });
-  const n = validarNumeros({ bateriaKwh, factor, cargaMaxKw });
+  const n = validarNumeros({ bateriaKwh, consumoRef, cargaMaxKw });
   errores.push(...n.errores);
   if (errores.length) return { coche: null, errores };
-  return { coche: armar({ marca: limpiarTexto(marca), modelo: limpiarTexto(modelo), version: limpiarTexto(version), anio, id, acabado, ajuste, ...n.valores }), errores };
+  return { coche: armar({ marca: limpiarTexto(marca), modelo: limpiarTexto(modelo), version: limpiarTexto(version), anio, id, acabado, consumoRefPropio, ...n.valores }), errores };
 }
 
 /** Parámetros del coche con la batería de la ficha (la física, la masa y el resto siguen siendo los del C-HR+). Con la batería por defecto es el mismo objeto. */
@@ -218,4 +237,13 @@ export function escalarCurva(curva, cargaMaxKw) {
   const k = cargaMaxKw / CARGA_MAX_CURVA_KW;
   const escala = (puntos) => puntos.map(([pct, kw]) => [pct, kw * k]);
   return Array.isArray(curva) ? escala(curva) : { ...curva, puntos: escala(curva.puntos) };
+}
+
+/**
+ * Autonomía a la velocidad de referencia (km, entera): batería disponible (kWh) × 1000 ÷ consumo de referencia (Wh/km). null si falta alguno o no vale (fuera de LIMITES),
+ * para que la página no enseñe una cifra absurda mientras se escribe.
+ */
+export function autonomiaReferencia(bateriaKwh, consumoRef) {
+  if (!enRango("bateriaKwh", bateriaKwh) || !enRango("consumoRef", consumoRef)) return null;
+  return Math.round((bateriaKwh * 1000) / consumoRef);
 }

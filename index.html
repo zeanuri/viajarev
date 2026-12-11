@@ -4,13 +4,40 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ViajarEV</title>
-<meta name="description" content="Calcula si hace falta cargar en un viaje en coche eléctrico (batería a lo largo de la ruta, con el tiempo previsto y con más frío y viento) y planifica las paradas de carga.">
+<meta name="description" content="Calcula si hace falta cargar en un viaje en coche eléctrico (batería a lo largo de la ruta, con el tiempo previsto y con más frío y viento desfavorable) y planifica las paradas de carga.">
 <meta name="color-scheme" content="light">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231B7A45'/%3E%3Cpath d='M18 4 8 18h7l-1 10 10-14h-7z' fill='%23fff'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="vendor/leaflet/leaflet.css">
 <link rel="stylesheet" href="css/app.css">
 <script src="vendor/leaflet/leaflet.js"></script>
-<script type="module" src="js/app.js"></script>
+<!-- versiones: las escribe tools/version.mjs; no se editan a mano -->
+<script type="importmap">
+{
+ "imports": {
+  "./js/app.js": "./js/app.js?v=bc98576d",
+  "./js/calculo.js": "./js/calculo.js?v=0ba78dbc",
+  "./js/carga.js": "./js/carga.js?v=a95e7004",
+  "./js/censo.js": "./js/censo.js?v=8dd17bcd",
+  "./js/coche.js": "./js/coche.js?v=e6637281",
+  "./js/coches.js": "./js/coches.js?v=009a9214",
+  "./js/contrato.js": "./js/contrato.js?v=89597cb1",
+  "./js/desglose.js": "./js/desglose.js?v=e2de0696",
+  "./js/formulario.js": "./js/formulario.js?v=7d693442",
+  "./js/grafico.js": "./js/grafico.js?v=bf5ef114",
+  "./js/lugares.js": "./js/lugares.js?v=e1d14459",
+  "./js/mapa.js": "./js/mapa.js?v=a0b06c7d",
+  "./js/meteo.js": "./js/meteo.js?v=411ba60e",
+  "./js/motor.js": "./js/motor.js?v=c45cb633",
+  "./js/navegacion.js": "./js/navegacion.js?v=194cabf1",
+  "./js/precios.js": "./js/precios.js?v=81483207",
+  "./js/ruta.js": "./js/ruta.js?v=f4947099",
+  "./js/veredicto.js": "./js/veredicto.js?v=6841e43c",
+  "./js/vista.js": "./js/vista.js?v=6616cc82"
+ }
+}
+</script>
+<!-- /versiones -->
+<script type="module">import "./js/app.js";</script>
 </head>
 <body>
 <a class="saltar" href="#principal">Saltar al contenido</a>
@@ -75,6 +102,7 @@
           <label for="coche-bateria">Batería disponible</label>
           <div class="con-unidad"><input id="coche-bateria" inputmode="decimal" aria-describedby="ayuda-coche-bateria"><span class="unidad" aria-hidden="true">kWh</span></div>
           <p class="ayuda" id="ayuda-coche-bateria">Lo que la calculadora toma como el 100 %.</p>
+          <p class="ayuda aviso-bateria" id="coche-bateria-aviso" role="status" hidden></p>
         </div>
         <div class="campo">
           <label for="coche-carga">Carga rápida máxima</label>
@@ -83,16 +111,13 @@
         </div>
       </div>
       <div class="campo">
-        <label for="coche-factor">Factor de consumo de tu coche</label>
-        <input id="coche-factor" readonly aria-describedby="ayuda-coche-factor">
-        <p class="ayuda" id="ayuda-coche-factor">Lo calcula la calculadora con el consumo WLTP de tu coche: 1 = gasta como un C-HR+; 1,1 = un 10 % más; 0,9 = un 10 % menos.</p>
+        <label for="coche-consumo">Consumo de referencia (Wh/km)</label>
+        <div class="con-unidad"><input id="coche-consumo" inputmode="numeric" aria-describedby="ayuda-coche-consumo coche-consumo-estado"><span class="unidad" aria-hidden="true">Wh/km</span></div>
+        <p class="ayuda" id="ayuda-coche-consumo">A 110 km/h constantes, en llano, a 23 °C y sin viento. No es la media que marca el ordenador del coche: a más velocidad, con frío o con cuestas se gasta más, y la calculadora lo añade. Si tus viajes reales gastan más o menos de lo que dice la calculadora, cámbialo. Si copias el consumo de referencia de otra app, copia también su batería: cada app cuenta la batería a su manera.</p>
+        <p class="ayuda" id="coche-consumo-estado" role="status" hidden></p>
+        <button type="button" id="coche-consumo-sugerido" class="enlace-boton" hidden>Volver al sugerido</button>
       </div>
-      <div class="campo">
-        <label for="coche-ajuste">Ajuste por tu experiencia</label>
-        <select id="coche-ajuste" aria-describedby="ayuda-coche-ajuste"></select>
-        <p class="ayuda" id="ayuda-coche-ajuste">Si en tus viajes gastas menos de lo que dice la calculadora, baja el ajuste; si gastas más, súbelo. ×0,95 = un 5 % menos.</p>
-      </div>
-      <p id="coche-factor-usado" class="ayuda" role="status" hidden></p>
+      <p id="coche-autonomia" class="ayuda" role="status" hidden></p>
       <p id="coche-origen" class="ayuda coche-origen" role="status" hidden></p>
       <div id="coche-errores" class="errores" role="alert" tabindex="-1" hidden></div>
       <div class="fila-botones">
@@ -141,6 +166,11 @@
           <input type="date" id="vuelta-fecha" aria-label="Fecha de vuelta">
           <input type="time" id="vuelta-hora" aria-label="Hora de vuelta">
         </div>
+        <div class="campo">
+          <label for="soc-vuelta">Salgo de vuelta con <span class="opcional">(opcional)</span></label>
+          <div class="con-unidad"><input id="soc-vuelta" inputmode="decimal" placeholder="lo que deje la ida" aria-describedby="ayuda-soc-vuelta"><span class="unidad" aria-hidden="true">%</span></div>
+          <p class="ayuda" id="ayuda-soc-vuelta">Vacío: la vuelta sale con la batería que deja la ida. Con un valor: habrás cargado en el destino por tu cuenta (hotel, casa de un familiar) hasta ese nivel; esa carga no se cuenta en la energía ni en el coste.</p>
+        </div>
       </fieldset>
     </div>
     <p class="ayuda" id="ayuda-fecha">Horas de Madrid. La fecha fija el tiempo: previsión real hasta 15 días; más lejos, media de los últimos 10 años.</p>
@@ -152,21 +182,23 @@
       </div>
     </div>
 
-    <fieldset class="grupo" id="grupo-modo" aria-describedby="ayuda-modo">
+    <fieldset class="grupo" id="grupo-velocidad" aria-describedby="ayuda-velocidad">
       <legend>Cómo conduces</legend>
-      <div class="modos">
-        <label class="modo"><input type="radio" name="modo" id="modo-ahorro" value="ahorro"><span><b>Ahorro</b> <small>10 km/h por debajo del límite en autovía y carretera</small></span></label>
-        <label class="modo"><input type="radio" name="modo" id="modo-normal" value="normal" checked><span><b>Normal</b> <small>al límite</small></span></label>
-        <label class="modo"><input type="radio" name="modo" id="modo-rapido" value="rapido"><span><b>Rápido</b> <small>10 km/h por encima del límite en autovía y carretera</small></span></label>
-        <label class="modo"><input type="radio" name="modo" id="modo-personalizado" value="personalizado"><span><b>Personalizado</b> <small>tu velocidad de crucero (por encima de 120 km/h superas el límite)</small></span></label>
+      <div class="campo">
+        <label for="velocidad-relativa">Velocidad relativa</label>
+        <div class="con-unidad"><input id="velocidad-relativa" inputmode="decimal" value="100" aria-describedby="ayuda-velocidad"><span class="unidad" aria-hidden="true">%</span></div>
+        <div class="atajos" role="group" aria-label="Velocidad relativa: atajos">
+          <button type="button" class="atajo" data-velocidad="90" aria-pressed="false">90 %</button>
+          <button type="button" class="atajo" data-velocidad="100" aria-pressed="true">100 %</button>
+          <button type="button" class="atajo" data-velocidad="110" aria-pressed="false">110 %</button>
+        </div>
       </div>
-      <div class="campo" id="campo-crucero" hidden>
-        <label for="crucero">Velocidad de crucero</label>
-        <div class="con-unidad"><input id="crucero" inputmode="decimal" value="120" aria-describedby="ayuda-crucero"><span class="unidad" aria-hidden="true">km/h</span></div>
-        <p class="ayuda" id="ayuda-crucero">Lo que pones en el control de crucero. Hasta 120 km/h, donde el límite es menor se va al límite; lo que pasa de 120 se suma a cada límite (con 130, a 130 donde el límite es 120 y a 110 donde es 100).</p>
+      <div class="campo">
+        <label for="velocidad-maxima">Velocidad máxima <span class="opcional">(opcional)</span></label>
+        <div class="con-unidad"><input id="velocidad-maxima" inputmode="decimal" aria-describedby="ayuda-velocidad"><span class="unidad" aria-hidden="true">km/h</span></div>
       </div>
-      <p class="ayuda" id="ayuda-modo">En los tramos urbanos no cambia nada: se va a la velocidad típica de la vía, con tope en el límite.</p>
-      <p class="ayuda aviso-rapido" id="aviso-rapido" hidden>Con este ajuste superas el límite legal de velocidad en autovía y carretera: la calculadora solo estima el consumo, no lo recomienda.</p>
+      <p class="ayuda" id="ayuda-velocidad">100 % = al límite de cada tramo, respetando todas las señales; 90 % = un 10 % por debajo; 110 % = un 10 % por encima. En ciudad no cambia: la velocidad habitual de cada calle, sin pasar del límite. La velocidad máxima no se supera aunque el límite lo permita.</p>
+      <p class="ayuda aviso-velocidad" id="aviso-velocidad" hidden>Con este ajuste superas el límite legal de velocidad en autovía y carretera: la calculadora solo estima el consumo, no lo recomienda.</p>
     </fieldset>
 
     <div class="doble">
@@ -205,7 +237,7 @@
 </main>
 
 <footer class="pie">
-  <p class="pie-aviso">Coche de referencia: Toyota C-HR+ (factor de consumo 1). Estimación contrastada con viajes reales de otros dueños del C-HR+, con ajuste del factor de consumo para usarla con cualquier otro coche.</p>
+  <p class="pie-aviso">Coche de referencia: Toyota C-HR+ (consumo de referencia 180 Wh/km a 110 km/h). Estimación contrastada con viajes reales de otros dueños del C-HR+; para cualquier otro coche se usa su propio consumo de referencia.</p>
   <p>Mapa: © colaboradores de <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> (ODbL).
     Rutas y altitud: <a href="https://valhalla.openstreetmap.de/" target="_blank" rel="noopener">Valhalla</a> (servidor de FOSSGIS).
     Tiempo (y altitud de reserva): <a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo</a> (CC BY 4.0).

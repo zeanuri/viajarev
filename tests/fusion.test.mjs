@@ -212,7 +212,7 @@ test("datos reales tras juntar: ids viejos coherentes, nada por debajo de 250 km
   // todas las versiones que se pueden elegir se pueden guardar (la etiqueta no pasa de 40 caracteres: la de los años no se guarda)
   let n = 0;
   for (const m of idx.marcas()) for (const mo of idx.modelos(m)) for (const v of idx.versiones(m, mo)) {
-    const r = validarCoche({ marca: m, modelo: mo, version: v.etiqueta, anio: v.grupo.anios[0], id: v.id, bateriaKwh: 60, factor: 1, cargaMaxKw: 100 });
+    const r = validarCoche({ marca: m, modelo: mo, version: v.etiqueta, anio: v.grupo.anios[0], id: v.id, bateriaKwh: 60, consumoRef: 180, cargaMaxKw: 100 });
     assert.deepEqual(r.errores, [], `${m} ${mo}: ${v.etiqueta}`);
     n++;
   }
@@ -237,5 +237,5 @@ test("la ficha de siempre se sigue leyendo igual: las fichas guardadas válidas 
   const g2 = JSON.parse(JSON.stringify(guardadoDeCoche(d)));
   assert.deepEqual(leerCoche(g2, P), d);
   const antigua = { v: 1, marca: "Toyota", modelo: "C-HR+", version: "Electric 250 · 77 kWh · 4x2", anio: 2026, id: "toyota-c-hr-167-605-134", bateriaKwh: 72, factor: 1, cargaMaxKw: 150 };
-  assert.deepEqual(leerCoche(antigua, P), d, "una ficha v1 (con factor escrito) se lee igual; su factor y su ajuste los fija la página con la lista");
+  assert.deepEqual(leerCoche(antigua, P), { ...d, consumoRefPropio: true }, "una ficha v1 (con factor escrito) se lee con su factor × 180 como propio; la página lo deja seguir a la lista si coincidía con ella (conReferenciaDeLista)");
 });

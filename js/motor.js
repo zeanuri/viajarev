@@ -38,30 +38,73 @@ export function velocidadTramo(tr, crucero) {
   return Math.min(crucero, limite);
 }
 
-// Modos de conducción (decisión del usuario, 28-nov): ver CONTRATO § Velocidad de cada tramo.
-//   ahorro = límite − 10 · normal = límite · rapido = límite + 10 (los dos, solo en autopista y nacional)
-//   personalizado = el crucero del usuario con tope en el límite (velocidadTramo) y, si pasa de 120, el exceso se suma como
-//   margen sobre cada límite (crucero 130 → 130 donde el límite es 120, 110 donde es 100). Los tramos urbanos no cambian de modo.
-export const MODOS = ["ahorro", "normal", "rapido", "personalizado"];
-export const MARGEN_KMH = 10;
-export const CRUCERO_SIN_MARGEN = 120; // hasta aquí «personalizado» no supera ningún límite
-const AJUSTE_MODO = { ahorro: -MARGEN_KMH, normal: 0, rapido: MARGEN_KMH };
-const VEL_MIN_PALANCA = 30; // la palanca «más despacio» no baja un tramo por debajo de 30 km/h
+// Velocidad relativa y velocidad máxima (decisión del usuario, 11-dic): ver CONTRATO § Velocidad de cada tramo.
+//   100 % = el límite de cada tramo (respetando todas las señales); la ciudad no cambia con el %.
+export const RELATIVA_DEFECTO = 100;
+export const LIMITES_RELATIVA = [50, 150]; // % del límite
+export const LIMITES_MAXIMA = [30, 200];   // km/h
+const VEL_MIN = 15;                        // suelo de un tramo con el % aplicado (como el de la ciudad)
+export const DESPACIO_PCT = 10;            // palanca «más despacio» del veredicto: un 10 % menos de velocidad
+const VEL_MIN_PALANCA = 30;                // la palanca no baja un tramo por debajo de 30 km/h
+
+const limiteTramo = (tr) => tr.vLimite ?? LIMITE_SIN_DATO[tr.clase];
+const esUrbana = (tr) => tr.clase === "urbana";
 
 /**
- * Velocidad de un tramo según el modo. `menos` (km/h, solo la palanca «más despacio» del veredicto) resta esa cantidad en
- * cada tramo de autopista y nacional, sin bajar de 30 km/h. `tr.v`, si existe, manda sobre todo (casos de paridad).
- * Con modo "personalizado", `menos` 0 y crucero ≤ 120 da exactamente `velocidadTramo(tr, crucero)`.
+ * Velocidad de un tramo para una velocidad relativa (% del límite) y una máxima (km/h, null = sin tope). `tr.v`, si existe, manda sobre todo (casos de paridad).
+ * Urbana: la velocidad típica de la vía con tope en el límite (el % no la cambia), y en la máxima si la hay. Autovía y carretera: `límite × relativa / 100`
+ * (límite = `tr.vLimite` o el de fábrica de su clase), nunca menos de 15 km/h, con tope en la máxima.
  */
-export function velocidadModo(tr, { modo = "normal", crucero, menos = 0 } = {}) {
-  if (!MODOS.includes(modo)) throw new Error(`Modo de conducción desconocido: ${modo}`);
-  if (modo === "personalizado" && !Number.isFinite(crucero)) throw new Error("El modo personalizado necesita la velocidad de crucero.");
+export function velocidadRelativa(tr, { relativa = RELATIVA_DEFECTO, maxima = null } = {}) {
   if (tr.v != null) return tr.v;
-  if (tr.clase === "urbana") return velocidadTramo(tr, modo === "personalizado" ? crucero : Infinity);
-  let v;
-  if (modo === "personalizado") v = velocidadTramo(tr, crucero) + Math.max(0, crucero - CRUCERO_SIN_MARGEN);
-  else v = Math.max(15, (tr.vLimite ?? LIMITE_SIN_DATO[tr.clase]) + AJUSTE_MODO[modo]);
-  return menos > 0 && v > VEL_MIN_PALANCA ? Math.max(VEL_MIN_PALANCA, v - menos) : v;
+  const tope = maxima ?? Infinity;
+  if (esUrbana(tr)) return velocidadTramo(tr, tope);
+  return Math.min(tope, Math.max(VEL_MIN, limiteTramo(tr) * (relativa / 100)));
+}
+
+/**
+ * LEGADO, solo para llamadas de antes de la velocidad relativa (la rama de `simular` sin `velocidad`, la calibración externa y las pruebas de paridad):
+ * el antiguo modo «personalizado». `crucero` con tope en el límite (`velocidadTramo`) y, si pasa de 120, el exceso se suma como margen a cada límite
+ * (crucero 130 → 130 donde el límite es 120, 110 donde es 100); la ciudad es `velocidadTramo`. Hasta 120 equivale a `velocidadRelativa` con 100 % y esa máxima. No se ofrece en la página.
+ */
+export function velocidadCruceroLegado(tr, crucero) {
+  if (!Number.isFinite(crucero)) throw new Error("Falta la velocidad de crucero.");
+  if (tr.v != null) return tr.v;
+  if (esUrbana(tr)) return velocidadTramo(tr, crucero);
+  return velocidadTramo(tr, crucero) + Math.max(0, crucero - 120);
+}
+
+/**
+ * Velocidad de un tramo según `vel`: `{ relativa, maxima, despacioPct }` (ver `velocidadRelativa`) o, legado, `{ crucero, despacioPct }` (ver `velocidadCruceroLegado`).
+ * `despacioPct` (solo la palanca «más despacio» del veredicto) multiplica la velocidad por `1 − despacioPct/100` en autovía y carretera, sin bajar de 30 km/h;
+ * la ciudad y `tr.v` no cambian.
+ */
+export function velocidadElegida(tr, vel = {}) {
+  const v = "crucero" in vel ? velocidadCruceroLegado(tr, vel.crucero) : velocidadRelativa(tr, vel);
+  const d = vel.despacioPct ?? 0;
+  if (d > 0 && tr.v == null && !esUrbana(tr) && v > VEL_MIN_PALANCA) return Math.max(VEL_MIN_PALANCA, v * (1 - d / 100));
+  return v;
+}
+
+/**
+ * Los modos de antes (ahorro / normal / rápido / personalizado) como velocidad relativa y máxima. Función única de migración: la usan el formulario guardado,
+ * `normalizarEntrada` (llamadas antiguas con `modo` y `crucero`) y las pruebas. `modo` ausente: un `crucero` suelto es «personalizado» (formularios de antes de los modos) y,
+ * sin nada, «normal». Un valor desconocido da los de por defecto (100 %, sin máxima). `crucero` puede venir como texto («115», «115,5»).
+ *   normal → 100 % · ahorro → 92 % · rápido → 108 % · personalizado hasta 120 → 100 % con esa máxima (mismos resultados) ·
+ *   personalizado por encima de 120 → crucero / 120 × 100 redondeado, sin máxima (aproximado: antes el exceso se sumaba en km/h a cada límite).
+ */
+export const MODOS_LEGADO = ["ahorro", "normal", "rapido", "personalizado"];
+export function velocidadDeModoLegado({ modo, crucero } = {}) {
+  const defecto = { relativa: RELATIVA_DEFECTO, maxima: null };
+  const c = typeof crucero === "string" ? (crucero.trim() === "" ? null : Number(crucero.replace(",", "."))) : crucero ?? null;
+  const m = modo === undefined || modo === null || modo === "" ? (c !== null ? "personalizado" : "normal") : modo;
+  if (m === "ahorro") return { relativa: 92, maxima: null };
+  if (m === "rapido") return { relativa: 108, maxima: null };
+  if (m === "personalizado") {
+    if (typeof c !== "number" || !Number.isFinite(c)) return defecto;
+    return c <= 120 ? { relativa: RELATIVA_DEFECTO, maxima: c } : { relativa: Math.round((c / 120) * 100), maxima: null };
+  }
+  return defecto; // «normal» y lo desconocido
 }
 
 // Ruta sintética recta para pruebas: pendiente uniforme dhTotal/km, altitud desde alt0. `v` opcional fija la velocidad.
@@ -87,14 +130,18 @@ export function meteoFija({ T = 15, v = 0, d = 0, p = 0 } = {}) {
   return { fuente: "manual", orientativo: false, avisos: [], en: () => w };
 }
 
-// `velocidad` = { modo, crucero, menos } (ver velocidadModo); sin él se usa `crucero` como modo personalizado (paridad con el Python).
+const vEstimadaValida = (x) => typeof x === "number" && Number.isFinite(x) && x > 0;
+
+// `velocidad` = { relativa, maxima, despacioPct } (ver velocidadElegida); sin él se usa `crucero` por la rama legado de velocidadCruceroLegado (paridad con el Python).
 export function simular({ tramos, P, crucero, velocidad, meteo, salidaMs, soc0, masaKg, dT = 0, dVientoKmh = 0, factorConsumo = 1 }) {
-  const vel = velocidad ?? { modo: "personalizado", crucero };
+  const vel = velocidad ?? { crucero };
   const m = masaKg ?? masa(P);
   const bat = P.bateria_util;
   const f = factorConsumo;
   let kwh = (soc0 / 100.0) * bat;
   let tCond = 0.0;
+  let tLento = 0.0; // tiempo al ritmo habitual de cada vía (solo tiempo: no toca energía ni batería)
+  const tNodo = [0]; // segundos de conducción acumulados en cada nodo (n+1 valores), como socNodo y kmNodo
   const socNodo = [soc0];
   const filas = [];
   const tot = { aero: 0.0, rodadura: 0.0, pendiente: 0.0, electronica: 0.0, clima: 0.0, frio_bateria: 0.0 };
@@ -106,10 +153,12 @@ export function simular({ tramos, P, crucero, velocidad, meteo, salidaMs, soc0, 
     const w = meteo.en(kmMid, eta);
     const T = w.T + dT;
     const hw = vientoEnContraKmh(w.v, w.d, tr.rumbo) + dVientoKmh;
-    const vKmh = velocidadModo(tr, vel);
+    const vKmh = velocidadElegida(tr, vel);
     const v = vKmh / 3.6;
     const L = tr.L;
     const t = L / v;
+    // Tiempo «lento»: a min(velocidad usada, velocidad típica del servicio de rutas, `vEstimada`) si ésta es positiva; con `tr.v` forzado (paridad) o sin dato, la usada
+    tLento += tr.v == null && vEstimadaValida(tr.vEstimada) ? L / (Math.min(vKmh, tr.vEstimada) / 3.6) : t;
     const rho = densidadAire(tr.alt, T);
     const vAire = v + (P.viento_factor_altura * hw) / 3.6;
     const crr = P.crr * (w.p >= P.lluvia_umbral_mm_h ? P.lluvia_factor_crr : 1.0);
@@ -152,6 +201,7 @@ export function simular({ tramos, P, crucero, velocidad, meteo, salidaMs, soc0, 
     tot.clima += cCli;
     kwh = Math.min(bat, kwh - e);
     tCond += t;
+    tNodo.push(tCond);
     sube += Math.max(0.0, tr.dh);
     baja += Math.max(0.0, -tr.dh);
     socNodo.push((kwh / bat) * 100);
@@ -168,7 +218,7 @@ export function simular({ tramos, P, crucero, velocidad, meteo, salidaMs, soc0, 
   kmNodo.push(km);
   const tCondH = tCond / 3600;
   return {
-    km, tCondH, kwh: eTot, kwh100: (eTot / km) * 100, velMedia: km / tCondH,
+    km, tCondH, tCondLentoH: tLento / 3600, tNodo, kwh: eTot, kwh100: (eTot / km) * 100, velMedia: km / tCondH,
     socFin: socNodo[socNodo.length - 1], socMin: socNodo[iMin], kmSocMin: kmNodo[iMin],
     desglose: tot, regenKwh: regen, traccionKwh: trac, subidaM: sube, bajadaM: baja,
     socNodo, kmNodo, filas, salidaMs, llegadaMs: salidaMs + tCond * 1000,

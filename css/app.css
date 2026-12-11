@@ -92,12 +92,14 @@ button, input, select { font: inherit; color: inherit; }
 .coche-subtitulo {
   font-size: 16px; font-weight: 700; color: var(--acento-oscuro); padding-top: 16px; border-top: 1px solid var(--borde);
 }
-.coche-ficha input[readonly] { background: var(--acento-claro); border-color: var(--borde); font-weight: 600; color: var(--acento-oscuro); }
 .coche-ficha .fila-botones { margin-top: 4px; }
 .coche-ficha .fila-botones { align-items: center; }
 /* «Continuar» sin indicar el coche (usuario, 28-nov): abajo a la derecha, frente a «Guardar mi coche» */
 .coche-continuar { margin-left: auto; }
 .coche-origen { margin-top: -4px; }
+/* aviso de la batería que no cuadra con la autonomía WLTP: no impide guardar */
+.coche-ficha .campo .aviso-bateria { color: var(--rojo); }
+#coche-consumo-sugerido { align-self: flex-start; }
 .coche-falta { font-size: 14px; }
 
 /* ---------------------------------------------------------------- campos */
@@ -128,16 +130,13 @@ input[aria-invalid="true"] { border-color: var(--rojo-borde); border-width: 2px;
 .opcion:has(input:checked) { border: 2px solid var(--acento); background: var(--acento-claro); font-weight: 600; }
 .opcion input { width: 20px; height: 20px; margin: 0; accent-color: var(--acento); }
 
-.modos { display: flex; flex-direction: column; gap: 6px; }
-.modo {
-  display: flex; align-items: flex-start; gap: 10px; min-height: 44px; padding: 8px 12px; border: 1px solid var(--borde-campo);
-  border-radius: 8px; font-weight: 500; cursor: pointer; background: #fff;
+.atajos { display: flex; gap: 8px; }
+.atajo {
+  flex: 1 1 0; min-height: 44px; padding: 0 12px; border: 1px solid var(--borde-campo); border-radius: 8px;
+  font-weight: 500; cursor: pointer; background: #fff;
 }
-.modo:has(input:checked) { border: 2px solid var(--acento); padding: 7px 11px; background: var(--acento-claro); }
-.modo input { width: 20px; height: 20px; margin: 2px 0 0; flex: none; accent-color: var(--acento); }
-.modo b { font-weight: 600; }
-.modo small { display: block; font-size: 13px; font-weight: 400; color: var(--texto-2); }
-.aviso-rapido { color: var(--rojo); }
+.atajo[aria-pressed="true"] { border: 2px solid var(--acento); background: var(--acento-claro); font-weight: 600; }
+.aviso-velocidad { color: var(--rojo); }
 .t-reparto { font-size: 14px; color: var(--texto-2); margin-top: -4px; }
 
 .boton, .boton-principal, .boton-oscuro {
@@ -214,6 +213,7 @@ input[aria-invalid="true"] { border-color: var(--rojo-borde); border-width: 2px;
 .t-hueco { font-weight: 700; color: var(--rojo); }
 .t-palancas { padding: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; border-top: 1px solid #F0F0EC; padding-top: 10px; margin-top: 4px; }
 .t-palancas-titulo { font-size: 13px; font-weight: 600; color: var(--texto-3); }
+.t-desglose { font-size: 13px; color: var(--texto-3); }
 .t-fuente { font-size: 13px; color: var(--texto-3); margin-top: 4px; }
 
 .avisos { background: #fff; border: 1px solid var(--borde); border-left: 4px solid var(--ambar-borde); border-radius: var(--radio); padding: 14px 18px; }

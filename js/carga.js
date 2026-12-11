@@ -6,11 +6,18 @@
 // `e` (`socNodos` da lo mismo que `simular` sin paradas). En cada parada se carga «lo justo»: lo mínimo para llegar a la
 // siguiente parada (o al destino) cumpliendo las reglas, sin pasar del tope (80 %; solo si nada cabe, 100 %).
 import {
-  MARGEN_RUTA, RADIO_CARGADOR_KM, RADIO_CARGA_DESTINO_KM, FACTOR_DESVIO, V_DESVIO_KMH, MIN_POR_PARADA, TOPE_CARGA, EFICIENCIA_CARGA, MAX_PARADAS, POTENCIA_MIN_KW, MARGEN_EMPATE_MIN, PENALIZACION_PARADA_MIN,
+  MARGEN_RUTA, RADIO_CARGADOR_KM, RADIO_CARGA_DESTINO_KM, FACTOR_DESVIO, V_DESVIO_KMH, MIN_POR_PARADA, TOPE_CARGA, EFICIENCIA_CARGA, MAX_PARADAS, POTENCIA_MIN_KW, MARGEN_EMPATE_MIN,
+  TOMAS_MIN_DEFECTO, NIVEL_PARADAS_DEFECTO, PENALIZACION_NIVEL_MIN,
 } from "./contrato.js";
+import { tarifaValida, resolverPrecio, rangoPrecio } from "./precios.js";
 
 /** Cargador utilizable: potencia conocida de al menos `min` kW (la «potencia mínima» del plan; nunca menos de POTENCIA_MIN_KW, 50 kW). */
 export const potenciaValida = (c, min = POTENCIA_MIN_KW) => typeof c?.potenciaKw === "number" && c.potenciaKw >= Math.max(POTENCIA_MIN_KW, Number(min) || 0);
+
+/** Tomas de carga rápida del sitio: `tomasCc` si es un número; sin dato numérico, 1 (y nunca menos de 1). */
+export const tomasDe = (c) => (typeof c?.tomasCc === "number" && Number.isFinite(c.tomasCc) ? Math.max(1, c.tomasCc) : 1);
+/** Sitio utilizable por sus cargadores: al menos `min` tomas («Cargadores en el sitio» del plan; por defecto TOMAS_MIN_DEFECTO). Sin dato de `tomasCc` cuenta 1. */
+export const tomasValida = (c, min = TOMAS_MIN_DEFECTO) => tomasDe(c) >= (Number(min) || 1);
 
 const EPS = 1e-9;
 const CAPAS_EXTRA = 3; // capas (paradas) más allá de la primera con solución que se siguen mirando: cada parada de más cuesta MIN_POR_PARADA = 10 min, así que 3 más (30 min) ya no compensan
@@ -27,18 +34,18 @@ export function distanciaKm(lat1, lon1, lat2, lon2) {
 }
 
 /**
- * Cargadores de al menos `potenciaMin` kW a ≤ RADIO_CARGADOR_KM en línea recta del centro de algún tramo, sin mirar la forma de pago.
+ * Cargadores de al menos `potenciaMin` kW y de sitios con al menos `tomasMin` tomas a ≤ RADIO_CARGADOR_KM en línea recta del centro de algún tramo, sin mirar la forma de pago.
  * → [{ cargador, id, idx, km, distanciaKm, desvioKm }] ordenados por posición. `idx` = índice del tramo más cercano (la
  * batería en ese punto es el nodo `idx`), `km` = su `km0`, `desvioKm` = 2 × FACTOR_DESVIO × distancia en línea recta.
  */
-export function cercanos(tramos, cargadores, potenciaMin = POTENCIA_MIN_KW) {
+export function cercanos(tramos, cargadores, potenciaMin = POTENCIA_MIN_KW, tomasMin = TOMAS_MIN_DEFECTO) {
   const out = [];
   // Caja de la ruta con el radio de margen: descarta de un vistazo las estaciones lejanas (el censo trae miles)
   let latMin = Infinity; let latMax = -Infinity; let lonMin = Infinity; let lonMax = -Infinity;
   for (const t of tramos) { if (t.lat < latMin) latMin = t.lat; if (t.lat > latMax) latMax = t.lat; if (t.lon < lonMin) lonMin = t.lon; if (t.lon > lonMax) lonMax = t.lon; }
   const dLat = RADIO_CARGADOR_KM / 111;
   const dLon = dLat / Math.max(0.2, Math.cos((Math.max(Math.abs(latMin), Math.abs(latMax)) * Math.PI) / 180));
-  for (const c of (cargadores ?? []).filter((x) => potenciaValida(x, potenciaMin))) {
+  for (const c of (cargadores ?? []).filter((x) => potenciaValida(x, potenciaMin) && tomasValida(x, tomasMin))) {
     if (c.lat < latMin - dLat || c.lat > latMax + dLat || c.lon < lonMin - dLon || c.lon > lonMax + dLon) continue;
     let idx = -1;
     let mejor = Infinity;
@@ -57,29 +64,66 @@ export function cercanos(tramos, cargadores, potenciaMin = POTENCIA_MIN_KW) {
 /** 0 = de la lista revisada, 1 = del censo oficial (sin revisar): desempata el orden de los candidatos. */
 const revisado = (c) => (c?.sinRevisar ? 1 : 0);
 
-const numeroPositivo = (x) => (typeof x === "number" && Number.isFinite(x) && x > 0 ? x : null);
+/**
+ * Tarifa de un cargador con una forma de pago, tal cual está en los datos: un número > 0, un precio horario válido (ver precios.js) o null si esa forma
+ * de pago no vale ahí o no se conoce. «directo» (pago directo en el cargador, sin tarjeta Toyota; siempre es aproximado): el precio directo publicado
+ * (`precios.directo`, solo si hay un dato real); si no, el de la app de Tesla en un Tesla, el de la app de Zunder en un Zunder y, en los demás, el de la
+ * tarjeta Toyota Go de ese operador. «Tiene precio» = la tarifa no es null.
+ */
+export function tarifaDe(cargador, pago) {
+  const k = claveTarifa(cargador, pago);
+  return k === null ? null : tarifaValida(cargador.precios[k]);
+}
 
 /**
- * Precio (€/kWh con IVA) de un cargador con una forma de pago, o null si esa forma no vale ahí o no se conoce.
- * «directo» (pago directo en el cargador, sin tarjeta Toyota; siempre es aproximado): el precio directo publicado (`precios.directo`, solo si hay un dato
- * real); si no, el de la app de Tesla en un Tesla (cobra sin suscripción por su app), el de la app de Zunder en un Zunder y, en los demás, el de la tarjeta
- * Toyota Go de ese operador.
+ * La clave de `precios` de la que sale el precio de un cargador con una forma de pago: la propia forma si tiene precio; con «directo», `directo` si hay un dato real y,
+ * si no, la clave del fallback usado (`tesla_app` en un Tesla, `zunder_app` en un Zunder, `toyota_go` en los demás). null si no tiene precio. Es la regla de `tarifaDe`.
  */
-export function precioDe(cargador, pago) {
+export function claveTarifa(cargador, pago) {
   const p = cargador?.precios;
-  if (pago !== "directo") return numeroPositivo(p?.[pago]);
-  return numeroPositivo(p?.directo)
-    ?? (cargador?.operador === "Tesla" ? numeroPositivo(p?.tesla_app) : null)
-    ?? (cargador?.operador === "Zunder" ? numeroPositivo(p?.zunder_app) : null)
-    ?? numeroPositivo(p?.toyota_go);
+  if (pago !== "directo") return tarifaValida(p?.[pago]) !== null ? pago : null;
+  if (tarifaValida(p?.directo) !== null) return "directo";
+  if (cargador?.operador === "Tesla" && tarifaValida(p?.tesla_app) !== null) return "tesla_app";
+  if (cargador?.operador === "Zunder" && tarifaValida(p?.zunder_app) !== null) return "zunder_app";
+  return tarifaValida(p?.toyota_go) !== null ? "toyota_go" : null;
 }
 
-/** Candidatos de un trayecto (`{ tramos }`) para una forma de pago: los cercanos (de al menos `potenciaMin` kW) con precio para ella. Añade `precio`. */
-export function candidatos(trayecto, cargadores, pago, potenciaMin = POTENCIA_MIN_KW) {
-  return cercanos(trayecto.tramos, cargadores, potenciaMin)
-    .map((c) => ({ ...c, precio: precioDe(c.cargador, pago) }))
+/**
+ * ¿El precio de un cargador con esta forma de pago es variable? (el operador lo cambia cada día y solo se conoce aproximado: Zunder). Lo dice `preciosVariables` del cargador
+ * (lista de claves de `precios`, p. ej. ["zunder_app"]) sobre la clave de la que sale el precio aplicado (`claveTarifa`): con el pago directo y el fallback a `zunder_app`
+ * también es variable; las claves de la tarjeta Toyota no, aunque el sitio sea de Zunder.
+ */
+export function precioVariable(cargador, pago) {
+  const k = claveTarifa(cargador, pago);
+  return k !== null && Array.isArray(cargador?.preciosVariables) && cargador.preciosVariables.includes(k);
+}
+
+/**
+ * Precio de un cargador con una forma de pago en el instante `ms` (hora de Madrid; `festivos` = lista o Set de «AAAA-MM-DD»): { precio, franja, rango } o null si no tiene.
+ * `precio` = €/kWh con IVA; `franja` = el tramo horario aplicado («de 14 a 18 h», «fin de semana o festivo»; null con un precio de un solo número o sin instante);
+ * `rango` = { min, max } si el precio depende de la hora (null si es un número). Sin instante, un precio horario vale su tramo más caro.
+ */
+export function precioInfo(cargador, pago, ms = null, festivos = null) {
+  const t = tarifaDe(cargador, pago);
+  const r = resolverPrecio(t, ms, festivos);
+  return r && { ...r, rango: rangoPrecio(t) };
+}
+
+/** Precio (€/kWh con IVA) de un cargador con una forma de pago en el instante `ms`, o null si esa forma no vale ahí o no se conoce. Sin instante, el más caro. */
+export const precioDe = (cargador, pago, ms = null, festivos = null) => precioInfo(cargador, pago, ms, festivos)?.precio ?? null;
+
+/**
+ * Candidatos de un trayecto (`{ tramos }`) para una forma de pago: los cercanos (de al menos `potenciaMin` kW y `tomasMin` tomas) con precio para ella. Añade `precio`.
+ * `reloj` (opcional) = { salidaMs, tNodo, festivos }: con él, el precio es el de la hora a la que se pasa por el punto (salida + `tNodo[idx]` segundos, sin contar paradas); sin él, el más caro.
+ */
+export function candidatos(trayecto, cargadores, pago, potenciaMin = POTENCIA_MIN_KW, reloj = {}, tomasMin = TOMAS_MIN_DEFECTO) {
+  return cercanos(trayecto.tramos, cargadores, potenciaMin, tomasMin)
+    .map((c) => ({ ...c, precio: precioDe(c.cargador, pago, msDePaso(reloj.salidaMs, reloj.tNodo, c.idx), reloj.festivos) }))
     .filter((c) => c.precio !== null);
 }
+
+/** Hora (ms) a la que se pasa por el nodo `idx` sin contar paradas: salida + `tNodo[idx]` segundos; null si falta el reloj. */
+const msDePaso = (salidaMs, tNodo, idx) => (Number.isFinite(salidaMs) && Number.isFinite(tNodo?.[idx]) ? salidaMs + Math.round(tNodo[idx] * 1000) : null);
 
 // ------------------------------------------------------------------------------------------------ batería y carga
 
@@ -141,7 +185,7 @@ const centimos = (x) => Math.round(x * 100 + 1e-9) / 100;
  * Prepara un trayecto: la energía por tramo, los candidatos y las funciones de arista (tramo entre dos puntos de parada).
  * Nodos del grafo: 0 = salida, 1..m = candidatos (por posición), m + 1 = destino.
  */
-function preparar({ tramos, escenario, adverso: advArg, soc0, cargadores, curva, pago, minimo = 0, P, cargaDestino, potenciaMin = POTENCIA_MIN_KW }, { destino = false } = {}) {
+function preparar({ tramos, escenario, adverso: advArg, soc0, cargadores, curva, pago, minimo = 0, P, cargaDestino, potenciaMin = POTENCIA_MIN_KW, tomasMin = TOMAS_MIN_DEFECTO, menosParadas = NIVEL_PARADAS_DEFECTO, festivos = null }, { destino = false } = {}) {
   // `escenario`: el Resultado de `simular` con el que se planifica (la página pasa el central, el tiempo previsto: usuario,
   // 28-nov); `adverso` se acepta por compatibilidad (pruebas y llamadas antiguas).
   const adverso = escenario ?? advArg;
@@ -151,14 +195,21 @@ function preparar({ tramos, escenario, adverso: advArg, soc0, cargadores, curva,
   const n = e.length;
   const kmTotal = adverso.km;
   const kwhKm = Math.max(0, adverso.kwh / kmTotal); // consumo medio del trayecto en el escenario del plan (kWh/km)
-  const todos = cercanos(tramos, cargadores, potenciaMin);
-  const deRuta = todos.map((c) => ({ ...c, precio: precioDe(c.cargador, pago) })).filter((c) => c.precio !== null);
+  // Reloj (solo con la hora de salida y los tiempos acumulados del escenario; si falta cualquiera, todo el reloj queda en null)
+  const salidaMs = Number.isFinite(adverso.salidaMs) && Array.isArray(adverso.tNodo) && adverso.tNodo.length === n + 1 ? adverso.salidaMs : null;
+  // Precio de los candidatos para ELEGIR (solo desempata): el de la hora a la que se pasa por su punto, sin contar las paradas (aproximado a propósito);
+  // el que se cobra y se muestra es el de la hora real de llegada, en `evaluar`. Sin reloj, el más caro.
+  const msPaso = (idx) => (salidaMs === null ? null : msDePaso(salidaMs, adverso.tNodo, idx));
+  const todos = cercanos(tramos, cargadores, potenciaMin, tomasMin);
+  const deRuta = todos.map((c) => ({ ...c, precio: precioDe(c.cargador, pago, msPaso(c.idx), festivos) })).filter((c) => c.precio !== null);
   // Carga en el destino (solo la vuelta): cargadores a ≤ RADIO_CARGA_DESTINO_KM del origen de este trayecto, con precio para el pago.
   // Van los primeros (nodos 1..k), con posición 0 y clave `destino:<id>`: así una misma estación puede ser también parada de ruta.
   const deDestino = destino && cargaDestino
     ? (cargadores ?? [])
-      .map((c) => ({ c, d: distanciaKm(c.lat, c.lon, cargaDestino.lat, cargaDestino.lon), precio: precioDe(c, pago) }))
-      .filter((x) => x.d <= RADIO_CARGA_DESTINO_KM && x.precio !== null && potenciaValida(x.c, potenciaMin))
+      .map((c) => ({ c, d: distanciaKm(c.lat, c.lon, cargaDestino.lat, cargaDestino.lon) }))
+      .filter((x) => x.d <= RADIO_CARGA_DESTINO_KM && potenciaValida(x.c, potenciaMin) && tomasValida(x.c, tomasMin))
+      .map((x) => ({ ...x, precio: precioDe(x.c, pago, msPaso(0), festivos) }))
+      .filter((x) => x.precio !== null)
       .sort((x, y) => x.d - y.d || revisado(x.c) - revisado(y.c) || x.c.id.localeCompare(y.c.id))
       .map(({ c, d, precio }) => ({ cargador: c, id: `destino:${c.id}`, idx: 0, km: 0, distanciaKm: d, desvioKm: 2 * FACTOR_DESVIO * d, precio, enDestino: true }))
     : [];
@@ -262,8 +313,9 @@ function preparar({ tramos, escenario, adverso: advArg, soc0, cargadores, curva,
   const costeParada = (b, arr, out) => minutosParada(b, arr, out) + 1e-6 * eurosParada(b, arr, out);
 
   return {
-    e, bat, n, m, W, DEST, cands, todos, deRuta, deDestino, kwhKm, kmTotal, minimo, soc0, pago, arista, minutosDe, desvioMin, costeParada,
+    e, bat, n, m, W, DEST, cands, todos, deRuta, deDestino, kwhKm, kmTotal, minimo, soc0, pago, menosParadas, arista, minutosDe, desvioMin, costeParada,
     minutosConducir: adverso.tCondH * 60,
+    salidaMs, tNodo: adverso.tNodo, festivos,
   };
 }
 
@@ -273,6 +325,7 @@ function planVacio(ctx, sinPlan) {
   return {
     paradas: [], llegadaPct: null, minutosConducir: ctx.minutosConducir, minutosCargar: 0, minutosDesvio: 0, minutosGestion: 0,
     minutosTotal: ctx.minutosConducir, euros: 0, topeUsado: null, sinPlan, salidaPct: ctx.soc0, kmTotal: ctx.kmTotal,
+    salidaMs: ctx.salidaMs, llegadaMs: null,
   };
 }
 
@@ -284,6 +337,9 @@ function evaluar(ctx, seq, tope) {
   let minutosDesvio = 0;
   let euros = 0;
   let llegadaPct = null;
+  const reloj = ctx.salidaMs !== null;
+  const aMs = (min) => Math.round(min * 60000);
+  let minutosPrevios = 0; // desvío + carga + gestión de las paradas ya hechas: lo que ha corrido el reloj además de conducir
   for (let t = 1; t < nodos.length; t++) {
     const entra = ctx.arista(nodos[t - 1], nodos[t], tope);
     if (!entra) return null;
@@ -297,22 +353,35 @@ function evaluar(ctx, seq, tope) {
     const kwhFacturados = kwhBateria / EFICIENCIA_CARGA;
     const minCarga = ctx.minutosDe(b, entra.arr, sale.out);
     const minDesvio = ctx.desvioMin(b);
-    const e = centimos(kwhFacturados * c.precio);
+    // Hora de llegada al cargador: salida + conducir hasta su nodo (`tNodo`, a la velocidad elegida) + lo de las paradas anteriores
+    // + la mitad del desvío de esta (la que va antes de enchufar); sale tras cargar y la gestión (la otra mitad va ya de vuelta a la ruta)
+    const llegadaMs = reloj ? ctx.salidaMs + aMs(ctx.tNodo[c.idx] / 60 + minutosPrevios + minDesvio / 2) : null;
+    const salidaMs = reloj ? llegadaMs + aMs(minCarga + MIN_POR_PARADA) : null;
+    minutosPrevios += minDesvio + minCarga + MIN_POR_PARADA;
+    // El precio que se cobra es el de la hora real de llegada (una carga que cruza de franja conserva el de la hora en que empieza); sin reloj, el más caro
+    const info = precioInfo(c.cargador, ctx.pago, llegadaMs, ctx.festivos);
+    const precio = info?.precio ?? c.precio;
+    const variable = precioVariable(c.cargador, ctx.pago);
+    const e = centimos(kwhFacturados * precio);
     minutosCargar += minCarga;
     minutosDesvio += minDesvio;
     euros += e;
     paradas.push({
-      cargador: c.cargador, id: c.id, enDestino: c.enDestino === true, km: c.km, desvioKm: c.desvioKm, distanciaKm: c.distanciaKm, precio: c.precio,
-      precioAprox: ctx.pago === "directo" || c.cargador.sinRevisar === true,
+      cargador: c.cargador, id: c.id, enDestino: c.enDestino === true, km: c.km, desvioKm: c.desvioKm, distanciaKm: c.distanciaKm, precio,
+      precioFranja: info?.franja ?? null, precioRango: info?.rango ?? null,
+      precioAprox: ctx.pago === "directo" || c.cargador.sinRevisar === true || variable, precioVariable: variable,
       llegaPct: entra.arr, salePct: sale.out, sobre80: sale.out > TOPE_CARGA + EPS,
       kwhBateria, kwhFacturados, minutosCarga: minCarga, minutosDesvio: minDesvio, euros: e,
+      llegadaMs, salidaMs,
     });
   }
   const minutosGestion = MIN_POR_PARADA * paradas.length;
+  const minutosTotal = ctx.minutosConducir + minutosDesvio + minutosCargar + minutosGestion;
   return {
     paradas, llegadaPct, minutosConducir: ctx.minutosConducir, minutosCargar, minutosDesvio, minutosGestion,
-    minutosTotal: ctx.minutosConducir + minutosDesvio + minutosCargar + minutosGestion,
+    minutosTotal,
     euros: centimos(euros), topeUsado: tope, salidaPct: ctx.soc0, kmTotal: ctx.kmTotal, cargaDestino: paradas[0]?.enDestino === true,
+    salidaMs: ctx.salidaMs, llegadaMs: reloj ? ctx.salidaMs + aMs(minutosTotal) : null,
   };
 }
 
@@ -396,15 +465,23 @@ function buscar(ctx, tope) {
     if (!hay) break;
   }
   if (!planes.length) return null;
-  const mejorT = Math.min(...planes.map((x) => puntuacion(x.plan)));
-  const dentro = planes.filter((x) => puntuacion(x.plan) <= mejorT + MARGEN_EMPATE_MIN + 1e-9);
+  const mejorT = Math.min(...planes.map((x) => puntuacion(x.plan, ctx.menosParadas)));
+  const dentro = planes.filter((x) => puntuacion(x.plan, ctx.menosParadas) <= mejorT + MARGEN_EMPATE_MIN + 1e-9);
   const nCenso = (p) => p.paradas.filter((x) => x.cargador.sinRevisar).length;
   dentro.sort((x, y) => nCenso(x.plan) - nCenso(y.plan) || x.plan.paradas.length - y.plan.paradas.length || x.plan.euros - y.plan.euros || x.plan.minutosTotal - y.plan.minutosTotal);
   return dentro[0].plan;
 }
 
-/** Minutos con los que se ELIGE un plan: el tiempo total mostrado + lo que la penalización de elegir pasa de la de gestión, por parada. */
-export const puntuacion = (plan) => plan.minutosTotal + (PENALIZACION_PARADA_MIN - MIN_POR_PARADA) * plan.paradas.length;
+/**
+ * Minutos con los que se ELIGE un plan: el tiempo total mostrado + lo que la penalización de elegir pasa de la de gestión, por parada.
+ * `nivel` («Paradas»: uno de NIVELES_PARADAS; «rapido» por defecto, NIVEL_PARADAS_DEFECTO) fija esa penalización (PENALIZACION_NIVEL_MIN: 10, 20 o 40 min por parada);
+ * con «rapido» la puntuación es el tiempo mostrado; con «equilibrado», PENALIZACION_PARADA_MIN = 20. Solo decide entre planes: los minutos que se muestran no cambian.
+ */
+export const puntuacion = (plan, nivel = NIVEL_PARADAS_DEFECTO) => {
+  const pen = PENALIZACION_NIVEL_MIN[nivel];
+  if (!Number.isFinite(pen)) throw new Error(`Paradas: «${nivel}» no es ninguno de los niveles (${Object.keys(PENALIZACION_NIVEL_MIN).join(", ")}).`);
+  return plan.minutosTotal + (pen - MIN_POR_PARADA) * plan.paradas.length;
+};
 
 const posiciones = (ctx, ids) => {
   const seq = ids.map((id) => ctx.cands.findIndex((c) => c.id === id) + 1);
@@ -415,17 +492,19 @@ const posiciones = (ctx, ids) => {
  * Plan de carga de UN trayecto con el escenario central (el tiempo previsto).
  *   tramos     tramos del trayecto (con lat/lon y km0)
  *   escenario  Resultado de `simular` en el escenario central (`filas[i].e`, `km`, `kwh`, `tCondH`); `adverso` se acepta como sinónimo
- *   soc0       % con el que sale (en la vuelta, el % con el que acaba el plan de la ida)
- *   cargadores datos/cargadores.json · curva datos/curva_carga.json · pago una clave de PAGOS · potenciaMin (opcional) kW mínimos del cargador, uno de POTENCIAS_MIN (50 por defecto)
+ *   soc0       % con el que sale (en la vuelta, el % con el que acaba el plan de la ida o, si el usuario ha indicado «Salgo de vuelta con N %», N)
+ *   cargadores datos/cargadores.json · curva datos/curva_carga.json · pago una clave de PAGOS · potenciaMin (opcional) kW mínimos del cargador, uno de POTENCIAS_MIN (50 por defecto) · tomasMin (opcional) cargadores mínimos en el sitio, uno de TOMAS_MIN (TOMAS_MIN_DEFECTO = 2 por defecto; sin `tomasCc` numérico, el sitio cuenta 1)
  *   minimo     «llegar con al menos» (al destino se llega con max(minimo, 10 %)) · P parámetros del coche (`bateria_util`)
  *   preferir   (opcional) ids de cargadores de un plan anterior: se mantienen si siguen cumpliendo las reglas
  *   cargaDestino (opcional, solo la vuelta) { lat, lon } del origen del trayecto: si no hay plan con las reglas normales, la primera
  *              parada es una carga en un cargador a ≤ 10 km (RADIO_CARGA_DESTINO_KM) de ese punto. Esa parada puede llegar por debajo del 10 % (no por debajo de 0 %).
- * Devuelve { paradas: [{ cargador, id, km, desvioKm, precio, enDestino, llegaPct, salePct, sobre80, kwhBateria, kwhFacturados,
- *   minutosCarga, minutosDesvio, euros }], llegadaPct, minutosConducir, minutosCargar, minutosDesvio, minutosGestion,
- *   minutosTotal, euros, topeUsado (80 | 100 | null), salidaPct, kmTotal, cargaDestino (true si la primera parada es la carga en el destino),
+ *              `calculo.js` no lo pasa con «Salgo de vuelta con N %» (el usuario ya ha cargado allí por su cuenta).
+ *   festivos   (opcional) Set o lista de «AAAA-MM-DD» de festivos nacionales (datos/festivos.json), para los precios por hora (precios.js); sin ellos solo cuentan los fines de semana
+ * Devuelve { paradas: [{ cargador, id, km, desvioKm, precio (el de la hora de llegada si es por horas), precioFranja ("de 14 a 18 h" | null), precioRango ({ min, max } | null), precioAprox (con «directo», en el censo o con precio variable), precioVariable (true si el precio aplicado sale de una clave de `preciosVariables` del cargador: Zunder), enDestino, llegaPct, salePct, sobre80, kwhBateria, kwhFacturados,
+ *   minutosCarga, minutosDesvio, euros, llegadaMs, salidaMs }] (llegada al cargador y salida de él; null sin reloj), llegadaPct, minutosConducir, minutosCargar, minutosDesvio, minutosGestion,
+ *   minutosTotal, euros, topeUsado (80 | 100 | null), salidaPct, kmTotal, salidaMs + llegadaMs (reloj: salida del trayecto y llegada al destino; null si el escenario no trae `salidaMs` y `tNodo`), cargaDestino (true si la primera parada es la carga en el destino),
  *   sinPlan?, sinCargaDestino? (true si se pidió la carga en destino y no hay cargador a ≤ 10 km con precio) } con sinPlan
- *   "sin_cargadores" (ninguno a ≤ 3 km de la ruta) | "potencia" (los hay, pero ninguno llega a la potencia mínima pedida) | "pago" (hay, pero ninguno vale con esa forma de pago) | "imposible".
+ *   "sin_cargadores" (ninguno a ≤ 3 km de la ruta) | "potencia" (los hay, pero ninguno llega a la potencia mínima pedida) | "tomas" (los hay, pero ningún sitio tiene los cargadores mínimos pedidos) | "potencia_tomas" (solo aflojando las dos a la vez habría candidatos) | "pago" (hay, pero ninguno vale con esa forma de pago) | "imposible".
  */
 export function planificar(args) {
   const normal = planNormal(preparar(args), args);
@@ -437,17 +516,29 @@ export function planificar(args) {
   return plan ?? normal;
 }
 
+// Por qué no hay ningún cargador candidato con los filtros pedidos (potencia mínima y cargadores en el sitio): el filtro cuya relajación SOLA da candidatos
+// (la potencia, para decir «baja la potencia mínima»; las tomas, para «prueba con menos cargadores»); si solo aflojando los dos a la vez los hay, "potencia_tomas"; si ni así, "sin_cargadores".
+// Si cualquiera de los dos por sí solo bastaría, manda la potencia (el motivo de siempre).
+function motivoSinCandidatos(args) {
+  const pot = args.potenciaMin ?? POTENCIA_MIN_KW;
+  const tom = args.tomasMin ?? TOMAS_MIN_DEFECTO;
+  const hay = (p, t) => cercanos(args.tramos, args.cargadores, p, t).length > 0;
+  if (pot > POTENCIA_MIN_KW && hay(POTENCIA_MIN_KW, tom)) return "potencia";
+  if (tom > 1 && hay(pot, 1)) return "tomas";
+  if (pot > POTENCIA_MIN_KW && tom > 1 && hay(POTENCIA_MIN_KW, 1)) return "potencia_tomas";
+  return "sin_cargadores";
+}
+
 // Plan con las reglas normales: sin paradas si ya llega; si no, tope 80 % y, solo si nada cabe, 100 %
 function planNormal(ctx, args) {
   if (ctx.arista(0, ctx.DEST, 100)) return evaluar(ctx, [], TOPE_CARGA);
-  // Sin ninguno con la potencia mínima pedida, pero sí con 50 kW: el motivo es la potencia (para decir «baja la potencia mínima»)
-  if (!ctx.todos.length) return planVacio(ctx, (args.potenciaMin ?? POTENCIA_MIN_KW) > POTENCIA_MIN_KW && cercanos(args.tramos, args.cargadores).length ? "potencia" : "sin_cargadores");
+  if (!ctx.todos.length) return planVacio(ctx, motivoSinCandidatos(args));
   if (!ctx.deRuta.length) return planVacio(ctx, "pago");
   return buscarPlan(ctx, args.preferir) ?? planVacio(ctx, "imposible");
 }
 
 // Usuario, 28-nov: si cargar por encima del 80 % ahorra paradas, se compara con el plan de tope 80 % por la misma puntuación
-// (con PENALIZACION_PARADA_MIN por parada); a igualdad (≤ MARGEN_EMPATE_MIN), gana el de tope 80 %.
+// (con la penalización por parada del nivel «Paradas», PENALIZACION_PARADA_MIN = 20 en «equilibrado»); a igualdad (≤ MARGEN_EMPATE_MIN), gana el de tope 80 %.
 function buscarPlan(ctx, preferir) {
   const preferida = preferir?.length ? posiciones(ctx, preferir) : null;
   if (preferida) {
@@ -459,7 +550,7 @@ function buscarPlan(ctx, preferir) {
   const p80 = buscar(ctx, TOPE_CARGA);
   const p100 = buscar(ctx, 100);
   if (!p80 || !p100) return p80 ?? p100;
-  return puntuacion(p100) < puntuacion(p80) - MARGEN_EMPATE_MIN - 1e-9 ? p100 : p80;
+  return puntuacion(p100, ctx.menosParadas) < puntuacion(p80, ctx.menosParadas) - MARGEN_EMPATE_MIN - 1e-9 ? p100 : p80;
 }
 
 /**
@@ -491,7 +582,10 @@ export function alternativas(plan, indice, args) {
     nuevo[indice] = c.id;
     const seq = posiciones(ctx, nuevo);
     const p = seq && evaluar(ctx, seq, tope);
-    if (p) out.push({ id: c.id, enDestino: c.enDestino === true, cargador: c.cargador, km: c.km, desvioKm: c.desvioKm, precio: c.precio, precioAprox: ctx.pago === "directo" || c.cargador.sinRevisar === true, plan: p });
+    // El precio y la franja son los de la parada ya evaluada (a la hora real de llegada): lo mismo que dará «Cambiar»
+    const q = p?.paradas[indice];
+    const variable = precioVariable(c.cargador, ctx.pago);
+    if (p) out.push({ id: c.id, enDestino: c.enDestino === true, cargador: c.cargador, km: c.km, desvioKm: c.desvioKm, precio: q?.precio ?? c.precio, precioFranja: q?.precioFranja ?? null, precioRango: q?.precioRango ?? null, precioAprox: ctx.pago === "directo" || c.cargador.sinRevisar === true || variable, precioVariable: variable, plan: p });
   }
   return out;
 }

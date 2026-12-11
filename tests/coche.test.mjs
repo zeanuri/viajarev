@@ -37,10 +37,11 @@ const B = { lat: 40.4169, lon: -3.7035, nombre: "Madrid" };
 
 // ------------------------------------------------------------------------------------------------ la ficha
 
-test("la ficha por defecto es el Toyota C-HR+ Electric 250 de 2026: 72 kWh (bateria_util de vehiculo.json), consumo 1, carga hasta 150 kW", () => {
+test("la ficha por defecto es el Toyota C-HR+ Electric 250 de 2026: 72 kWh (bateria_util de vehiculo.json), consumo de referencia 180 Wh/km (el del motor), carga hasta 150 kW", () => {
   assert.deepEqual(cocheDefecto(P), {
-    marca: "Toyota", modelo: "C-HR+", version: "Electric 250 · 77 kWh · 4x2", anio: 2026, id: "toyota-c-hr-167-605-134", nombre: "Toyota C-HR+ Electric 250 · 77 kWh · 4x2 2026", bateriaKwh: 72, factor: 1, cargaMaxKw: 150,
+    marca: "Toyota", modelo: "C-HR+", version: "Electric 250 · 77 kWh · 4x2", anio: 2026, id: "toyota-c-hr-167-605-134", nombre: "Toyota C-HR+ Electric 250 · 77 kWh · 4x2 2026", bateriaKwh: 72, consumoRef: 180, cargaMaxKw: 150,
   });
+  assert.ok(!("consumoRefPropio" in cocheDefecto(P)), "la de por defecto no es propia");
   assert.equal(ANIO_DEFECTO, 2026);
   assert.equal(ID_DEFECTO, "toyota-c-hr-167-605-134");
   assert.equal(cocheDefecto(P).bateriaKwh, P.bateria_util);
@@ -53,7 +54,7 @@ test("la ficha por defecto es el Toyota C-HR+ Electric 250 de 2026: 72 kWh (bate
   // guardarla tal cual (la primera vez, sin tocar nada) es una ficha válida; pero la de por defecto, sin guardar, no es una ficha guardada
   assert.equal(hayFicha(guardadoDeCoche(cocheDefecto(P))), true);
   assert.equal(hayFicha(null), false);
-  assert.deepEqual(validarCoche({ marca: "Toyota", modelo: "C-HR+", version: VERSION_DEFECTO, anio: 2026, id: ID_DEFECTO, bateriaKwh: 72, factor: 1, cargaMaxKw: 150 }).coche, cocheDefecto(P));
+  assert.deepEqual(validarCoche({ marca: "Toyota", modelo: "C-HR+", version: VERSION_DEFECTO, anio: 2026, id: ID_DEFECTO, bateriaKwh: 72, consumoRef: 180, cargaMaxKw: 150 }).coche, cocheDefecto(P));
 });
 
 test("la clave de localStorage lleva el prefijo de la app", () => {
@@ -71,21 +72,24 @@ test("el nombre que se muestra es «Marca Modelo Versión Año» (el año, si lo
   assert.equal(nombreCoche({ marca: "Renault", modelo: "5\n E-Tech", version: "Iconic  Five" }), "Renault 5 E-Tech Iconic Five");
 });
 
-const FICHA = { marca: "Toyota", modelo: "C-HR+", version: "Electric 250 · 77 kWh · 4x2", bateriaKwh: 56, factor: 1.1, cargaMaxKw: 100 };
+const FICHA = { marca: "Toyota", modelo: "C-HR+", version: "Electric 250 · 77 kWh · 4x2", bateriaKwh: 56, consumoRef: 198, cargaMaxKw: 100 };
 
 test("guardar y leer la ficha: ida y vuelta exacta; se guardan marca, modelo y versión (el nombre se deriva)", () => {
   const c = leerCoche(FICHA, P);
   assert.equal(c.nombre, "Toyota C-HR+ Electric 250 · 77 kWh · 4x2");
   assert.deepEqual([c.anio, c.id], [null, null], "sin año ni id es un coche a mano");
   const g = JSON.parse(JSON.stringify(guardadoDeCoche(c)));
-  assert.deepEqual(g, { v: 2, ...FICHA });
+  assert.deepEqual(g, { v: 3, ...FICHA });
   assert.ok(!("nombre" in g) && !("anio" in g) && !("id" in g));
   assert.equal(hayFicha(g), true);
   assert.deepEqual(leerCoche(g, P), c);
   // elegido de la lista: se guardan también el año y el id del grupo
   const dl = cocheDefecto(P);
   const gl = JSON.parse(JSON.stringify(guardadoDeCoche(dl)));
-  assert.deepEqual(gl, { v: 2, marca: "Toyota", modelo: "C-HR+", version: "Electric 250 · 77 kWh · 4x2", anio: 2026, id: "toyota-c-hr-167-605-134", bateriaKwh: 72, factor: 1, cargaMaxKw: 150 });
+  assert.deepEqual(gl, { v: 3, marca: "Toyota", modelo: "C-HR+", version: "Electric 250 · 77 kWh · 4x2", anio: 2026, id: "toyota-c-hr-167-605-134", bateriaKwh: 72, consumoRef: 180, cargaMaxKw: 150 });
+  // el consumo propio se guarda con su marca; el sugerido no la lleva
+  assert.deepEqual(guardadoDeCoche({ ...dl, consumoRef: 200, consumoRefPropio: true }).consumoRefPropio, true);
+  assert.ok(!("consumoRefPropio" in guardadoDeCoche(dl)));
   assert.deepEqual(leerCoche(gl, P), dl);
   // un año o un id que no valen se leen como si no estuvieran
   assert.deepEqual([leerCoche({ ...gl, anio: 1850, id: "Con Espacios" }, P).anio, leerCoche({ ...gl, anio: 1850, id: "Con Espacios" }, P).id], [null, null]);
@@ -98,13 +102,17 @@ test("lectura tolerante: lo que falta o no vale se sustituye por el de por defec
   assert.deepEqual(leerCoche([1, 2], P), d);
   assert.deepEqual(leerCoche({}, P), d);
   // un dato inválido no arrastra a los demás (la ficha sin año ni id es un coche a mano)
-  assert.deepEqual(leerCoche({ ...FICHA, factor: 9, cargaMaxKw: "mucho" }, P), { ...d, anio: null, id: null, nombre: nombreCoche(d).replace(" 2026", ""), bateriaKwh: 56 });
+  assert.deepEqual(leerCoche({ ...FICHA, consumoRef: 9, cargaMaxKw: "mucho" }, P), { ...d, anio: null, id: null, nombre: nombreCoche(d).replace(" 2026", ""), bateriaKwh: 56 });
   for (const malo of [14.9, 200.1, NaN, Infinity, -5, "56", null]) assert.equal(leerCoche({ bateriaKwh: malo }, P).bateriaKwh, 72, String(malo));
-  for (const malo of [0.49, 2.01, 0, "1,1"]) assert.equal(leerCoche({ factor: malo }, P).factor, 1, String(malo));
+  for (const malo of [89, 360.1, 0, NaN, "200", null]) assert.equal(leerCoche({ consumoRef: malo }, P).consumoRef, 180, String(malo));
+  // una ficha de antes con un factor fuera de 0,5-2 no vale: el de por defecto
+  for (const malo of [0.49, 2.01, 0, "1,1"]) assert.equal(leerCoche({ factor: malo }, P).consumoRef, 180, String(malo));
+  // el consumo de referencia guardado es entero (Wh/km)
+  assert.equal(leerCoche({ consumoRef: 200.4 }, P).consumoRef, 200);
   for (const malo of [19.9, 400.1, 0, NaN]) assert.equal(leerCoche({ cargaMaxKw: malo }, P).cargaMaxKw, 150, String(malo));
   // los límites valen
-  assert.deepEqual(leerCoche({ ...FICHA, bateriaKwh: 15, factor: 0.5, cargaMaxKw: 20 }, P), { ...leerCoche(FICHA, P), bateriaKwh: 15, factor: 0.5, cargaMaxKw: 20 });
-  assert.deepEqual(leerCoche({ ...FICHA, bateriaKwh: 200, factor: 2, cargaMaxKw: 400 }, P), { ...leerCoche(FICHA, P), bateriaKwh: 200, factor: 2, cargaMaxKw: 400 });
+  assert.deepEqual(leerCoche({ ...FICHA, bateriaKwh: 15, consumoRef: 90, cargaMaxKw: 20 }, P), { ...leerCoche(FICHA, P), bateriaKwh: 15, consumoRef: 90, cargaMaxKw: 20 });
+  assert.deepEqual(leerCoche({ ...FICHA, bateriaKwh: 200, consumoRef: 360, cargaMaxKw: 400 }, P), { ...leerCoche(FICHA, P), bateriaKwh: 200, consumoRef: 360, cargaMaxKw: 400 });
   // marca, modelo y versión vacíos, no texto o demasiado largos: los del C-HR+ Electric 250 (con su año y su id); limpios, en una línea
   const sucia = leerCoche({ marca: "   ", modelo: 7, version: "x".repeat(TEXTO_MAX + 1) }, P);
   assert.deepEqual([sucia.marca, sucia.modelo, sucia.version, sucia.nombre, sucia.anio, sucia.id], ["Toyota", "C-HR+", "Electric 250 · 77 kWh · 4x2", "Toyota C-HR+ Electric 250 · 77 kWh · 4x2 2026", 2026, "toyota-c-hr-167-605-134"]);
@@ -125,7 +133,7 @@ test("hayFicha: solo cuenta como guardada una con Marca, Modelo y Versión váli
   const vieja = { v: 1, nombre: "Toyota C-HR+", bateriaKwh: 56, factor: 1.1, cargaMaxKw: 100 };
   assert.equal(hayFicha(vieja), false);
   // y sale con lo que valga: los números se conservan, la identidad es la del C-HR+ Electric 250
-  assert.deepEqual(leerCoche(vieja, P), { ...cocheDefecto(P), bateriaKwh: 56, factor: 1.1, cargaMaxKw: 100 });
+  assert.deepEqual(leerCoche(vieja, P), { ...cocheDefecto(P), bateriaKwh: 56, consumoRef: 198, consumoRefPropio: true, cargaMaxKw: 100 }, "el factor escrito a mano (1,1 × 180) pasa a consumo de referencia propio");
   // falta uno de los tres, o uno vacío o largo
   for (const k of ["marca", "modelo", "version"]) {
     assert.equal(hayFicha({ ...FICHA, [k]: undefined }), false, `sin ${k}`);
@@ -136,10 +144,14 @@ test("hayFicha: solo cuenta como guardada una con Marca, Modelo y Versión váli
 });
 
 test("validar lo que escribe el usuario: Marca, Modelo y Versión obligatorios; los números fuera de rango son un error, no un valor sustituido", () => {
-  const ok = { marca: " Toyota ", modelo: "C-HR+", version: " Electric 250  ", bateriaKwh: 56, factor: 1.1, cargaMaxKw: 100 };
+  const ok = { marca: " Toyota ", modelo: "C-HR+", version: " Electric 250  ", bateriaKwh: 56, consumoRef: 198, cargaMaxKw: 100 };
   const v = validarCoche(ok);
   assert.deepEqual(v.errores, []);
-  assert.deepEqual(v.coche, { marca: "Toyota", modelo: "C-HR+", version: "Electric 250", anio: null, id: null, nombre: "Toyota C-HR+ Electric 250", bateriaKwh: 56, factor: 1.1, cargaMaxKw: 100 });
+  assert.deepEqual(v.coche, { marca: "Toyota", modelo: "C-HR+", version: "Electric 250", anio: null, id: null, nombre: "Toyota C-HR+ Electric 250", bateriaKwh: 56, consumoRef: 198, cargaMaxKw: 100 });
+  // el consumo de referencia es entero y propio solo si se pide
+  assert.equal(validarCoche({ ...ok, consumoRef: 198.4 }).coche.consumoRef, 198);
+  assert.equal(validarCoche({ ...ok, consumoRefPropio: true }).coche.consumoRefPropio, true);
+  assert.ok(!("consumoRefPropio" in validarCoche({ ...ok, consumoRefPropio: false }).coche));
   // el año es opcional; si se da, tiene que ser un año entre 2000 y 2100
   assert.equal(validarCoche({ ...ok, anio: 2024 }).coche.nombre, "Toyota C-HR+ Electric 250 2024");
   assert.deepEqual(validarCoche({ ...ok, anio: 1850 }).errores, [{ campo: "anio", texto: "Año: pon un año entre 2000 y 2100, o déjalo vacío." }]);
@@ -161,14 +173,15 @@ test("validar lo que escribe el usuario: Marca, Modelo y Versión obligatorios; 
     assert.deepEqual(validarCoche({ ...ok, [clave]: max }).errores, [], `${clave} ${max}`);
   }
   // fuera de rango, sin número, NaN (y juntos con la identidad: primero Marca, Modelo, Versión)
-  const malo = validarCoche({ marca: "x", modelo: "y", version: "z", bateriaKwh: 14, factor: 2.5, cargaMaxKw: Number.NaN });
+  const malo = validarCoche({ marca: "x", modelo: "y", version: "z", bateriaKwh: 14, consumoRef: 361, cargaMaxKw: Number.NaN });
   assert.equal(malo.coche, null);
-  assert.deepEqual(malo.errores.map((e) => e.campo), ["bateria", "factor", "carga"]);
+  assert.deepEqual(malo.errores.map((e) => e.campo), ["bateria", "consumo", "carga"]);
   assert.match(malo.errores[0].texto, /Batería disponible: tiene que estar entre 15 y 200\./);
-  assert.match(malo.errores[1].texto, /Factor de consumo: tiene que estar entre 0,5 y 2\./);
+  assert.match(malo.errores[1].texto, /Consumo de referencia: tiene que estar entre 90 y 360 Wh\/km\./);
+  assert.equal(validarCoche({ ...ok, consumoRef: Number.NaN }).errores[0].texto, "Consumo de referencia: pon un número entre 90 y 360 Wh/km.");
   assert.match(malo.errores[2].texto, /Potencia máxima de carga rápida: pon un número entre 20 y 400\./);
   assert.equal(validarCoche({ ...ok, bateriaKwh: null }).errores[0].campo, "bateria");
-  assert.deepEqual(validarCoche({ marca: "", modelo: "y", version: "z", bateriaKwh: 14, factor: 1, cargaMaxKw: 150 }).errores.map((e) => e.campo), ["marca", "bateria"]);
+  assert.deepEqual(validarCoche({ marca: "", modelo: "y", version: "z", bateriaKwh: 14, consumoRef: 180, cargaMaxKw: 150 }).errores.map((e) => e.campo), ["marca", "bateria"]);
 });
 
 test("el formulario guardado ya no restaura el factor: leerGuardado lo ignora si no es un campo", () => {
@@ -195,7 +208,7 @@ test("aplicarCoche: con la batería por defecto es el mismo objeto; con otra, so
 // Trayecto llano de 250 km a 100 km/h con 10 °C: sale al 95 % (nunca recorta al 100 %), así el % gastado es proporcional a 1/batería
 function viajeLlano(km = 250) {
   const tramos = tramosSinteticos(km, { clase: "autopista", v: 100 });
-  return { tramos, P, velocidad: { modo: "personalizado", crucero: 100 }, meteo: meteoFija({ T: 10 }), salidaMs: SALIDA, soc0: 95, masaKg: masa(P) };
+  return { tramos, P, velocidad: { relativa: 100, maxima: 100 }, meteo: meteoFija({ T: 10 }), salidaMs: SALIDA, soc0: 95, masaKg: masa(P) };
 }
 
 test("con batería 50 el mismo trayecto gasta más % (proporcional a 72/50) y el veredicto sale coherente", () => {
@@ -228,13 +241,19 @@ function falsas({ km = 250 } = {}) {
 }
 const entrada = (extra = {}) => ({ origen: A, destino: B, idaYVuelta: false, salidaMs: SALIDA, soc0: 95, modo: "normal", ocupantes: 0, equipajeKg: 50, minimo: 0, ...extra });
 
-test("calcularViaje con la ficha: batería y factor cambian el resultado; la entrada lleva el nombre solo para el texto", async () => {
+test("calcularViaje con la ficha: batería y consumo de referencia cambian el resultado; la entrada lleva el nombre solo para el texto", async () => {
   const deps = falsas();
   const base = await calcularViaje(entrada(), deps(P));
   const chica = await calcularViaje(entrada({ factorConsumo: 1.1, coche: "  Mi   coche " }), deps(aplicarCoche(P, { ...cocheDefecto(P), bateriaKwh: 56 })));
   assert.equal(base.entrada.coche, null);
   assert.equal(chica.entrada.coche, "Mi coche");
   assert.equal(chica.entrada.factorConsumo, 1.1);
+  assert.equal(base.entrada.consumoRef, null, "sin consumo de referencia en la entrada, null");
+  // el consumo de referencia atraviesa calcularViaje y la línea del resultado lo dice (si se perdiera, textoCoche daría null en silencio)
+  const con = await calcularViaje(entrada({ factorConsumo: 198 / 180, consumoRef: 198, coche: "Mi coche" }), deps(P));
+  assert.equal(con.entrada.consumoRef, 198);
+  assert.equal(textoCoche(con.entrada), "Coche: Mi coche, consumo de referencia 198 Wh/km.");
+  assert.equal(textoCoche(base.entrada), null);
   const b = base.trayectos[0].evaluacion.central, c = chica.trayectos[0].evaluacion.central;
   cerca(c.kwh, b.kwh * 1.1, b.kwh * 1e-9);
   cerca(95 - c.socFin, ((95 - b.socFin) * 1.1 * 72) / 56, 1e-9);
@@ -262,7 +281,7 @@ test("escalarCurva: con 150 kW (o sin dato) es la misma curva; con otra potencia
 test("con 300 kW, de 10 a 80 % sin tope en el cargador son la mitad de minutos que con 150; con 100 kW, más (×1,5)", () => {
   const bat = P.bateria_util;
   const m150 = minutosCarga({ curva: CURVA, bateria: bat, potenciaKw: null, desde: 10, hasta: 80 });
-  cerca(m150, 34.1, 0.05, "10→80 % con la curva del C-HR+ (CONTRATO: 34,1 min)");
+  cerca(m150, 29.4, 0.05, "10→80 % con la curva del C-HR+ (CONTRATO: 29,4 min)");
   const m300 = minutosCarga({ curva: escalarCurva(CURVA, 300), bateria: bat, potenciaKw: null, desde: 10, hasta: 80 });
   const m100 = minutosCarga({ curva: escalarCurva(CURVA, 100), bateria: bat, potenciaKw: null, desde: 10, hasta: 80 });
   cerca(m300, m150 / 2, m150 * 1e-12);
@@ -292,7 +311,7 @@ function viajeConCargadores(P2) {
   const cargadores = [60, 100, 140, 180, 220].map((km) => ({
     id: `c${km}`, nombre: `Cargador ${km}`, operador: "Prueba", lat: 43 - km / 111.195, lon: -3, via: "x", potenciaKw: 350, tomasCc: 4, precios: { ...sinPrecios, toyota_go: 0.6 },
   }));
-  const central = simular({ tramos, P: P2, velocidad: { modo: "normal" }, meteo: meteoFija({ T: 10 }), salidaMs: SALIDA, soc0: 60, masaKg: masa(P) });
+  const central = simular({ tramos, P: P2, velocidad: { relativa: 100 }, meteo: meteoFija({ T: 10 }), salidaMs: SALIDA, soc0: 60, masaKg: masa(P) });
   const viaje = { entrada: { minimo: 0 }, trayectos: [{ id: "ida", tramos, km: 250, evaluacion: { central } }] };
   return { viaje, cargadores };
 }
@@ -329,12 +348,13 @@ test("planificarViaje con la batería de la ficha: el % con paradas se reconstru
 // ------------------------------------------------------------------------------------------------ textos y correo
 
 test("la línea compacta y la del resultado", () => {
-  assert.equal(sn(lineaCoche(cocheDefecto(P))), "Mi coche: Toyota C-HR+ Electric 250 · 77 kWh · 4x2 2026 · 72 kWh · consumo 1 · carga hasta 150 kW");
-  assert.equal(sn(lineaCoche(leerCoche({ ...FICHA, marca: "Renault", modelo: "5", version: "Iconic", bateriaKwh: 56.5 }, P))), "Mi coche: Renault 5 Iconic · 56,5 kWh · consumo 1,1 · carga hasta 100 kW");
-  assert.equal(textoCoche({ coche: "Toyota C-HR+ Electric 350", factorConsumo: 1.1 }), "Coche: Toyota C-HR+ Electric 350, consumo ×1,1.");
-  assert.equal(textoCoche({ coche: null, factorConsumo: 0.9 }), "Coche: consumo ×0,9.");
-  assert.equal(textoCoche({ coche: "Toyota C-HR+", factorConsumo: 1 }), null, "con factor 1 no sale nada");
+  assert.equal(sn(lineaCoche(cocheDefecto(P))), "Mi coche: Toyota C-HR+ Electric 250 · 77 kWh · 4x2 2026 · 72 kWh · consumo 180 Wh/km · carga hasta 150 kW");
+  assert.equal(sn(lineaCoche(leerCoche({ ...FICHA, marca: "Renault", modelo: "5", version: "Iconic", bateriaKwh: 56.5 }, P))), "Mi coche: Renault 5 Iconic · 56,5 kWh · consumo 198 Wh/km · carga hasta 100 kW");
+  assert.equal(textoCoche({ coche: "Toyota C-HR+ Electric 350", factorConsumo: 211 / 180, consumoRef: 211 }), "Coche: Toyota C-HR+ Electric 350, consumo de referencia 211 Wh/km.");
+  assert.equal(textoCoche({ coche: null, factorConsumo: 0.9, consumoRef: 162 }), "Coche: consumo de referencia 162 Wh/km.");
+  assert.equal(textoCoche({ coche: "Toyota C-HR+", factorConsumo: 1, consumoRef: 180 }), null, "con factor 1 no sale nada");
   assert.equal(textoCoche({ coche: "X" }), null);
+  assert.equal(textoCoche({ coche: "X", factorConsumo: 1.2 }), null, "sin el consumo de referencia en la entrada no hay línea");
   assert.equal(numeroCorto(1), "1");
   assert.equal(numeroCorto(1234.5), "1234,5");
 });
@@ -347,10 +367,10 @@ const desmontar = (url) => {
 
 test("«Contar cómo funciona este cargador» rellena el modelo con «Marca Modelo Versión Año» de la ficha y su carga máxima, y nada más del usuario", () => {
   const cargador = { id: "x", nombre: "Pardilla", operador: "Moeve", lat: 41.7, lon: -3.6, potenciaKw: 150, tomasCc: 1 };
-  const con = desmontar(correoCargador({ cargador, precio: 0.6, pago: "toyota_go", fecha: "2026-11-28", coche: { ...cocheDefecto(P), factor: 1.3 } })).cuerpo;
+  const con = desmontar(correoCargador({ cargador, precio: 0.6, pago: "toyota_go", fecha: "2026-11-28", coche: { ...cocheDefecto(P), consumoRef: 234 } })).cuerpo;
   assert.ok(con.split("\n").includes("Potencia máxima que recibió tu coche (kW) y modelo de coche: Toyota C-HR+ Electric 250 · 77 kWh · 4x2 2026 (carga hasta 150 kW)"));
-  // ni la batería ni el factor salen
-  assert.ok(!con.includes("72 kWh") && !/1,3/.test(con));
+  // ni la batería ni el consumo de referencia salen
+  assert.ok(!con.includes("72 kWh") && !/234/.test(con));
   const otro = desmontar(correoCargador({ cargador, precio: 0.6, pago: "toyota_go", fecha: "2026-11-28", coche: { nombre: "Mi\ncoche & Cía", cargaMaxKw: 100.5 } }));
   assert.ok(otro.cuerpo.split("\n").includes("Potencia máxima que recibió tu coche (kW) y modelo de coche: Mi coche & Cía (carga hasta 100,5 kW)"));
   assert.ok(!/[ \n«»]/.test(correoCargador({ cargador, pago: "directo", coche: { nombre: "Mi coche", cargaMaxKw: 100 } })), "bien codificado");
@@ -368,12 +388,14 @@ const args = (...a) => leerArgumentos(["--origen", "1,2", "--destino", "3,4", "-
 
 test("CLI: --bateria, --carga-max, --marca, --modelo, --version y --coche se leen; sin ellos, el C-HR+ Electric 250; fuera de rango es un error", () => {
   assert.deepEqual(cocheDeArgumentos(args(), P), cocheDefecto(P));
-  const a = args("--bateria", "56", "--factor", "1.1", "--carga-max", "100", "--coche", "Mi coche");
+  const a = args("--bateria", "56", "--referencia", "198", "--carga-max", "100", "--coche", "Mi coche");
   assert.equal(a["carga-max"], "100");
-  assert.deepEqual(cocheDeArgumentos(a, P), { ...cocheDefecto(P), anio: null, id: null, nombre: "Mi coche", bateriaKwh: 56, factor: 1.1, cargaMaxKw: 100 });
+  assert.deepEqual(cocheDeArgumentos(a, P), { ...cocheDefecto(P), anio: null, id: null, nombre: "Mi coche", bateriaKwh: 56, consumoRef: 198, cargaMaxKw: 100 });
   assert.equal(cocheDeArgumentos(args("--bateria", "56,5"), P).bateriaKwh, 56.5);
   assert.throws(() => cocheDeArgumentos(args("--bateria", "10"), P), /--bateria: Batería disponible: tiene que estar entre 15 y 200/);
   assert.throws(() => cocheDeArgumentos(args("--factor", "3"), P), /--factor: Factor de consumo/);
+  assert.throws(() => cocheDeArgumentos(args("--referencia", "89"), P), /--referencia: Consumo de referencia: tiene que estar entre 90 y 360 Wh\/km/);
+  assert.throws(() => cocheDeArgumentos(args("--referencia", "361"), P), /--referencia: Consumo de referencia/);
   assert.throws(() => cocheDeArgumentos(args("--carga-max", "500"), P), /--carga-max: Potencia máxima de carga rápida/);
   assert.throws(() => cocheDeArgumentos(args("--bateria", "mucha"), P), /--bateria: «mucha» no es un número/);
   assert.throws(() => leerArgumentos(["--carga", "100"]), /Opción desconocida/);
@@ -389,28 +411,31 @@ test("CLI: --bateria, --carga-max, --marca, --modelo, --version y --coche se lee
   assert.equal(entradaDeArgumentos(a).coche, "Mi coche");
   assert.equal(entradaDeArgumentos(args("--marca", "Renault", "--modelo", "5", "--version", "Iconic")).coche, "Renault 5 Iconic");
   assert.equal(entradaDeArgumentos(args()).coche, null);
-  assert.equal(entradaDeArgumentos(a).factorConsumo, 1.1);
+  assert.equal(entradaDeArgumentos(a).factorConsumo, 198 / 180);
+  assert.equal(entradaDeArgumentos(a).consumoRef, 198);
 });
 
 test("CLI: la ayuda explica los flags nuevos", () => {
   const ayuda = execFileSync(process.execPath, [join(raiz, "cli", "calcular.mjs"), "--ayuda"], { encoding: "utf8" });
-  for (const x of ["--bateria N", "--carga-max N", "--marca", "--modelo", "--version", "--coche \"nombre\"", "--factor N", "1,1 = un 10 % más", "0,9 = un 10 % menos"]) assert.ok(ayuda.includes(x), x);
+  for (const x of ["--bateria N", "--carga-max N", "--marca", "--modelo", "--version", "--coche \"nombre\"", "--referencia N", "Wh/km", "--factor N", "--ajuste N", "La manera de antes"]) assert.ok(ayuda.includes(x), x);
 });
 
 // ------------------------------------------------------------------------------------------------ la página
 
 test("index.html: la ficha «Mi coche» con Marca, Modelo, Versión, Año y sus tres números, el botón «Guardar mi coche» y «Cambiar»; el factor ya no está en el formulario del viaje", () => {
   const html = readFileSync(join(raiz, "index.html"), "utf8");
-  for (const id of ["coche-ficha", "coche-sel-marca", "coche-sel-modelo", "coche-sel-version", "coche-sel-anio", "coche-bateria", "coche-factor", "coche-carga", "coche-cambiar", "coche-linea", "coche-guardar"]) assert.ok(html.includes(`id="${id}"`), id);
+  for (const id of ["coche-ficha", "coche-sel-marca", "coche-sel-modelo", "coche-sel-version", "coche-sel-anio", "coche-bateria", "coche-consumo", "coche-consumo-sugerido", "coche-autonomia", "coche-carga", "coche-cambiar", "coche-linea", "coche-guardar"]) assert.ok(html.includes(`id="${id}"`), id);
   assert.ok(html.includes("Guardar mi coche"));
-  assert.ok(html.includes("1 = gasta como un C-HR+; 1,1 = un 10 % más; 0,9 = un 10 % menos."));
+  assert.ok(html.includes("A 110 km/h constantes, en llano, a 23 °C y sin viento. No es la media que marca el ordenador del coche: a más velocidad, con frío o con cuestas se gasta más, y la calculadora lo añade. Si tus viajes reales gastan más o menos de lo que dice la calculadora, cámbialo."));
+  assert.ok(html.includes("Si copias el consumo de referencia de otra app, copia también su batería: cada app cuenta la batería a su manera."));
+  assert.ok(!/id="coche-factor"|id="coche-ajuste"|coche-factor-usado/.test(html), "el factor, el ajuste y «Factor usado» ya no están");
   assert.ok(html.indexOf('id="mi-coche"') < html.indexOf('id="formulario"'), "la ficha va antes del formulario");
   assert.ok(!html.includes('id="factor"') && !html.includes('for="factor"') && !html.includes("ayuda-factor"));
   assert.ok(html.includes("tu coche"), "el pie dice que el coche se guarda solo en el navegador");
-  assert.ok(html.indexOf('id="ayuda-coche-factor"') > 0);
-  // orden de la ficha: arriba los selectores Marca, Modelo, Año y Versión (lista cerrada: ya no hay modo manual); debajo «Batería y consumo» con batería, carga rápida y factor
+  assert.ok(html.indexOf('id="ayuda-coche-consumo"') > 0);
+  // orden de la ficha: arriba los selectores Marca, Modelo, Año y Versión (lista cerrada: ya no hay modo manual); debajo «Batería y consumo» con batería, carga rápida y consumo de referencia
   assert.ok(!html.includes('id="coche-manual"') && !html.includes('id="coche-a-lista"') && !/<input id="coche-(marca|modelo|version|anio)"/.test(html), "sin modo manual");
-  const orden = ["coche-sel-marca", "coche-sel-modelo", "coche-sel-anio", "coche-sel-version", "coche-acabado", "coche-no-esta", "Batería y consumo", "id=\"coche-bateria\"", "id=\"coche-carga\"", "id=\"coche-factor\"", "id=\"coche-ajuste\""].map((x) => html.indexOf(x));
+  const orden = ["coche-sel-marca", "coche-sel-modelo", "coche-sel-anio", "coche-sel-version", "coche-acabado", "coche-no-esta", "Batería y consumo", "id=\"coche-bateria\"", "id=\"coche-carga\"", "id=\"coche-consumo\"", "id=\"coche-autonomia\""].map((x) => html.indexOf(x));
   assert.ok(orden.every((n, i) => n > 0 && (i === 0 || n > orden[i - 1])), `orden ${orden}`);
   assert.ok(!html.includes('id="coche-nombre"') && !html.includes("Nombre del coche"));
   // la batería «Mi coche» no choca con «Batería al salir» (#bateria)
@@ -421,7 +446,7 @@ test("index.html: la ficha «Mi coche» con Marca, Modelo, Versión, Año y sus 
 
 test("acabado: se guarda en la ficha, sale en la línea después de la versión y no cambia el nombre, ni los números, ni los parámetros", () => {
   const base = cocheDefecto(P);
-  const v = validarCoche({ marca: "Toyota", modelo: "C-HR+", version: VERSION_DEFECTO, anio: 2026, id: ID_DEFECTO, acabado: " Advance ", bateriaKwh: 72, factor: 1, cargaMaxKw: 150 });
+  const v = validarCoche({ marca: "Toyota", modelo: "C-HR+", version: VERSION_DEFECTO, anio: 2026, id: ID_DEFECTO, acabado: " Advance ", bateriaKwh: 72, consumoRef: 180, cargaMaxKw: 150 });
   assert.deepEqual(v.errores, []);
   assert.equal(v.coche.acabado, "Advance");
   // todo lo demás es idéntico a la ficha sin acabado: nombre, números y parámetros del cálculo
@@ -430,10 +455,10 @@ test("acabado: se guarda en la ficha, sale en la línea después de la versión 
   assert.equal(v.coche.nombre, base.nombre, "el nombre (el de los cálculos y el del correo del cargador) no lleva el acabado");
   assert.equal(aplicarCoche(P, v.coche), aplicarCoche(P, base));
   // sin acabado, la ficha no tiene el campo y la línea es la de siempre
-  assert.ok(!("acabado" in base) && !("acabado" in validarCoche({ marca: "Toyota", modelo: "C-HR+", version: VERSION_DEFECTO, anio: 2026, id: ID_DEFECTO, bateriaKwh: 72, factor: 1, cargaMaxKw: 150 }).coche));
-  assert.equal(sn(lineaCoche(base)), "Mi coche: Toyota C-HR+ Electric 250 · 77 kWh · 4x2 2026 · 72 kWh · consumo 1 · carga hasta 150 kW");
+  assert.ok(!("acabado" in base) && !("acabado" in validarCoche({ marca: "Toyota", modelo: "C-HR+", version: VERSION_DEFECTO, anio: 2026, id: ID_DEFECTO, bateriaKwh: 72, consumoRef: 180, cargaMaxKw: 150 }).coche));
+  assert.equal(sn(lineaCoche(base)), "Mi coche: Toyota C-HR+ Electric 250 · 77 kWh · 4x2 2026 · 72 kWh · consumo 180 Wh/km · carga hasta 150 kW");
   // con acabado: detrás de la versión, entre paréntesis, antes del año
-  assert.equal(sn(lineaCoche(v.coche)), "Mi coche: Toyota C-HR+ Electric 250 · 77 kWh · 4x2 (Advance) 2026 · 72 kWh · consumo 1 · carga hasta 150 kW");
+  assert.equal(sn(lineaCoche(v.coche)), "Mi coche: Toyota C-HR+ Electric 250 · 77 kWh · 4x2 (Advance) 2026 · 72 kWh · consumo 180 Wh/km · carga hasta 150 kW");
   // guardado y leído de vuelta
   const g = JSON.parse(JSON.stringify(guardadoDeCoche(v.coche)));
   assert.equal(g.acabado, "Advance");
@@ -443,7 +468,7 @@ test("acabado: se guarda en la ficha, sale en la línea después de la versión 
   assert.ok(!("acabado" in leerCoche({ ...g, acabado: "x".repeat(ACABADO_MAX + 1) }, P)));
   assert.ok(!("acabado" in leerCoche({ ...g, acabado: 7 }, P)));
   assert.equal(acabadoValido("  Spirit \n"), "Spirit");
-  assert.equal(validarCoche({ marca: "A", modelo: "B", version: "C", acabado: "x".repeat(ACABADO_MAX + 1), bateriaKwh: 50, factor: 1, cargaMaxKw: 100 }).errores[0].campo, "acabado");
+  assert.equal(validarCoche({ marca: "A", modelo: "B", version: "C", acabado: "x".repeat(ACABADO_MAX + 1), bateriaKwh: 50, consumoRef: 180, cargaMaxKw: 100 }).errores[0].campo, "acabado");
 });
 
 test("acabado: no va en el correo «Contar cómo funciona este cargador» (sigue solo el nombre del coche y su carga máxima)", () => {

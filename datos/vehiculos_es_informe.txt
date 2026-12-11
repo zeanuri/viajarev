@@ -1,10 +1,10 @@
-Informe de datos/vehiculos_es.json · 2026-11-28
+Informe de datos/vehiculos_es.json · 2026-12-11
 Fuente: DGT (Dirección General de Tráfico), microdatos de matriculaciones de vehículos (mensual)
   https://www.dgt.es/menusecundario/dgt-en-cifras/dgt-en-cifras-resultados/dgt-en-cifras-detalle/Microdatos-de-Matriculaciones-de-Vehiculos-mensual/
 Licencia: Reutilización libre (comercial y no comercial) con citación de la fuente y de la fecha de la última actualización, sin desnaturalizar el sentido ni sugerir respaldo del titular: condiciones generales de datos.gob.es (https://datos.gob.es/avisolegal; Ley 37/2007 y Real Decreto 1495/2011), a las que remite la ficha del conjunto de datos en datos.gob.es.
-Meses leídos: 80 de 82 esperados (2020-01 a 2026-11); datos hasta 2026-10.
+Meses leídos: 80 de 82 esperados (2020-01 a 2026-12); datos hasta 2026-10.
   Faltan en la DGT (404): 2022-05, 2025-10
-  Aún no publicados: 2026-11
+  Aún no publicados: 2026-11, 2026-12
 
 Filas y filtro (CATEGORÍA_VEHÍCULO_ELÉCTRICO = BEV, COD_TIPO = 40, IND_NUEVO_USADO = N)
   Filas leídas: 10.862.336
@@ -122,6 +122,54 @@ Versiones casi iguales juntadas (decisión del usuario, 28-nov-2026): mismo mode
     Hyundai Kona: 8
     BMW IX1 EDRIVE20: 8
     Kia EV6: 8
+
+Baterías que no cuadran (decisión del usuario, 11-dic-2026): autonomía WLTP × consumo WLTP ÷ batería tiene que estar entre 0,98 y 1,3; si no, se quitan la batería, la carga máxima y el origen del grupo (solo los de Open EV Data; nunca los de nombre propio ni los completados a mano). En un grupo juntado con autonomía en rango se usa la menor.
+  Grupos quitados: 45 (15.289 matriculaciones); con batería al final: 153 de 1038. En la página, un grupo sin batería sugiere una aproximada (autonomía × consumo WLTP ÷ 1,20) y la marca como tal.
+    Kia EV3 · 50 kW · 435 km · 150 Wh/km · 2024,2025,2026 · 4667 uds · 78 kWh / 135 kW (aprox.) · cociente 0,84
+    BYD Atto 3 EVO · 230 kW · 510 km · 164 Wh/km · 2026 · 1751 uds · 60.5 kWh (aprox.) · cociente 1,38
+    Mercedes-Benz GLC 400 4MATIC With EQ 4x4 · 265 kW · 630 km · 170 Wh/km · 2026 · 1009 uds · 80 kWh (aprox.) · cociente 1,34
+    Citroen Nuevo Ë-C4 Eléctrico 1 · 115 kW · 415 km · 150 Wh/km · 2023,2024,2025,2026 · 782 uds · 46.3 kWh (aprox.) · cociente 1,34
+    Mini Cooper SE · 135 kW · 270 km · 148 Wh/km · 2020,2021 · 696 uds · 28.9 kWh (aprox.) · cociente 1,38
+    Renault Twingo E-Tech Electric · 35 kW · 255 km · 126 Wh/km · 2026 · 688 uds · 21.3 kWh (aprox.) · cociente 1,51
+    BYD Atto 3 EVO · 330 kW · 470 km · 178 Wh/km · 2026 · 602 uds · 60.5 kWh (aprox.) · cociente 1,38
+    Citroen Ë-Berlingo Eléctrico 5 · 100 kW · 280 km · 202 Wh/km · 2023,2024,2025 · 552 uds · 20.5 kWh (aprox.) · cociente 2,76
+    BMW IX3 50 Xdrive 4x4 · 345 kW · 775 km · 158 Wh/km · 2026 · 477 uds · 73.9 kWh (aprox.) · cociente 1,66
+    Citroen Nuevo Ë-Berlingo Eléct · 100 kW · 280 km · 197 Wh/km · 2022,2023,2024 · 381 uds · 20.5 kWh (aprox.) · cociente 2,69
+    Citroen Ë-BERLINGOáTALLA M ELÉ · 100 kW · 340 km · 183 Wh/km · 2025,2026 · 374 uds · 46.3 kWh (aprox.) · cociente 1,34
+    Citroen Nuevo Citroën Ë-C3 Air · 83 kW · 395 km · 163 Wh/km · 2025,2026 · 349 uds · 44 kWh (aprox.) · cociente 1,46
+    Citroen Ë-C4 Eléctrico 115 KW · 115 kW · 410 km · 151 Wh/km · 2024,2025,2026 · 316 uds · 46.3 kWh (aprox.) · cociente 1,34
+    BMW IX3 50 Xdrive 4x4 · 345 kW · 740 km · 166 Wh/km · 2025,2026 · 277 uds · 73.9 kWh (aprox.) · cociente 1,66
+    Leapmotor C10 · 220 kW · 510 km · 180 Wh/km · 2026 · 231 uds · 69.9 kWh / 84 kW (aprox.) · cociente 1,31
+    Renault Twingo E-Tech Electric · 35 kW · 265 km · 122 Wh/km · 2026 · 220 uds · 21.3 kWh (aprox.) · cociente 1,52
+    Citroen Nuevo Ë-C3 Aircross EL · 83 kW · 395 km · 163 Wh/km · 2026 · 187 uds · 44 kWh (aprox.) · cociente 1,46
+    BYD Atto 3 · 150 kW · 345 km · 160 Wh/km · 2025,2026 · 167 uds · 60.5 kWh (aprox.) · cociente 0,91
+    Volvo XC40 · 300 kW · 410 km · 242 Wh/km · 2021,2022 · 152 uds · 75 kWh / 149 kW (aprox.) · cociente 1,32
+    Renault ZOE · 51 kW · 350 km · 196 Wh/km · 2021,2022,2023,2024,2025 · 146 uds · 23.3 kWh (aprox.) · cociente 2,94
+    Citroen Ë-Berlingo Eléctrico 5 · 100 kW · 280 km · 196 Wh/km · 2023,2024,2025 · 143 uds · 20.5 kWh (aprox.) · cociente 2,68
+    Renault Twingo E-Tech Electric · 35 kW · 255 km · 135 Wh/km · 2026 · 123 uds · 21.3 kWh (aprox.) · cociente 1,62
+    BYD Tang EV · 380 kW · 530 km · 240 Wh/km · 2024,2025,2026 · 118 uds · 86.4 kWh (aprox.) · cociente 1,47
+    Renault Twingo E-Tech Electric · 35 kW · 250 km · 127 Wh/km · 2026 · 85 uds · 21.3 kWh (aprox.) · cociente 1,49
+    Citroen Ë-BERLINGOáTALLA XL EL · 100 kW · 335 km · 187 Wh/km · 2025,2026 · 76 uds · 46.3 kWh (aprox.) · cociente 1,35
+    Mercedes-Benz Evito Tourer · 70 kW · 350 km · 285 Wh/km · 2021,2022,2023,2024,2025 · 70 uds · 41 kWh / 150 kW (aprox.) · cociente 2,43
+    BMW IX3 50 Xdrive 4x4 · 345 kW · 795 km · 153 Wh/km · 2025,2026 · 66 uds · 73.9 kWh (aprox.) · cociente 1,65
+    Peugeot E-Traveller Business E · 100 kW · 315 km · 269 Wh/km · 2021,2022,2023,2024 · 56 uds · 45 kWh / 98 kW (aprox.) · cociente 1,88
+    Citroen Ë-Berlingo Eléctrico 5 · 100 kW · 275 km · 204 Wh/km · 2023,2024,2025 · 54 uds · 20.5 kWh (aprox.) · cociente 2,74
+    BMW IX3 50 Xdrive 4x4 · 345 kW · 720 km · 170 Wh/km · 2025,2026 · 52 uds · 73.9 kWh (aprox.) · cociente 1,66
+    Leapmotor C10 · 440 kW · 435 km · 209 Wh/km · 2025,2026 · 50 uds · 69.9 kWh / 84 kW (aprox.) · cociente 1,30
+    Hyundai Ioniq 6 · 81 kW · 520 km · 169 Wh/km · 2022,2023,2024,2025 · 44 uds · 38.3 kWh / 46 kW (aprox.) · cociente 2,29
+    Citroen Nuevo Ë-Berlingo Eléct · 100 kW · 275 km · 200 Wh/km · 2022,2023,2024 · 41 uds · 20.5 kWh (aprox.) · cociente 2,68
+    Mercedes-Benz C 400 4MATIC Electric 4x4 · 265 kW · 700 km · 157 Wh/km · 2026 · 38 uds · 80 kWh (aprox.) · cociente 1,37
+    Mercedes-Benz GLC 400 4MATIC With EQ 4x4 · 265 kW · 650 km · 165 Wh/km · 2026 · 38 uds · 80 kWh (aprox.) · cociente 1,34
+    Peugeot Nuevo E-308 5P Allure · 115 kW · 450 km · 149 Wh/km · 2025,2026 · 38 uds · 50.8 kWh (aprox.) · cociente 1,32
+    Citroen Nuevo Citroën Ë-C3 Air · 83 kW · 385 km · 167 Wh/km · 2025,2026 · 33 uds · 44 kWh (aprox.) · cociente 1,46
+    Renault Twingo E-Tech Electric · 35 kW · 260 km · 131 Wh/km · 2026 · 28 uds · 21.3 kWh (aprox.) · cociente 1,60
+    Mercedes-Benz GLC 400 4MATIC With EQ 4x4 · 265 kW · 665 km · 160 Wh/km · 2026 · 27 uds · 80 kWh (aprox.) · cociente 1,33
+    Mercedes-Benz GLC 400 4MATIC With EQ 4x4 · 265 kW · 630 km · 171 Wh/km · 2026 · 23 uds · 80 kWh (aprox.) · cociente 1,35
+    Mercedes-Benz Evito Tourer · 70 kW · 365 km · 270 Wh/km · 2025,2026 · 16 uds · 41 kWh / 150 kW (aprox.) · cociente 2,40
+    Mercedes-Benz CLA 200 · 135 kW · 530 km · 126 Wh/km · 2026 · 13 uds · 85 kWh / 320 kW (aprox.) · cociente 0,79
+    Citroen Nuevo Ë-Berlingo Eléct · 100 kW · 265 km · 209 Wh/km · 2022,2023 · 12 uds · 20.5 kWh (aprox.) · cociente 2,70
+    Mercedes-Benz C 400 4MATIC Electric 4x4 · 265 kW · 690 km · 160 Wh/km · 2026 · 11 uds · 80 kWh (aprox.) · cociente 1,38
+    Renault Twingo E-Tech Electric · 35 kW · 250 km · 136 Wh/km · 2026 · 10 uds · 21.3 kWh (aprox.) · cociente 1,60
 
   Marcas: 64 · modelos (marca + modelo): 462
   Se agrupan sin mirar los códigos de homologación (variante y versión de la DGT, sin el sufijo de revisión «(1A)»): dos tipos con los mismos kW, autonomía y consumo son un grupo.
@@ -269,5 +317,5 @@ Ejemplos: Toyota y Tesla (tal como quedan; entre corchetes, los tipos ITV más f
   Toyota Proace City Verso Elec · 100 kW · 340 km · 183 Wh/km · 2024,2025,2026 · 34 uds [M / ZKUZ-57A0CA]
   Toyota Proace City Verso Elec · 100 kW · 340 km · 184 Wh/km · 2025,2026 · 136 uds [M / ZKUZ-57A0CA]
 
-Fichero: 225,5 KB · lectura y proceso en 18 s.
+Fichero: 223,8 KB · lectura y proceso en 16 s.
 Se regenera a mano: node tools/matriculaciones.mjs (la caché de zips queda fuera del repo; --refrescar vuelve a bajarlos).
