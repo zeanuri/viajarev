@@ -185,7 +185,7 @@ y abre `http://localhost:8000/`.
 
 ## Estructura
 
-- `index.html`, `css/app.css`, `js/app.js`: la página.
+- `index.html`, `css/app.css`, `js/app.js`: la página. `CNAME` (dominio `viajarev.com`), `robots.txt` y `sitemap.xml`: para GitHub Pages y los buscadores; `img/compartir.png`: la imagen de la vista previa al compartir el enlace.
 - `js/formulario.js`: guardado y lectura del último formulario (sin DOM). `js/coches.js`: búsqueda de coche (índice y relleno, puro). `js/coche.js`: la ficha «Mi coche» (marca, modelo y versión; lectura tolerante, validación, batería y curva de carga escaladas, consumo de referencia y conversión de las fichas de antes; sin DOM). `js/calculo.js`: calcula un viaje (usado por la página y la línea de órdenes). `js/desglose.js`: por qué gasta más que la referencia (el consumo central repartido en términos; puro). `js/vista.js`: textos y cifras de pantalla. `js/grafico.js`: el gráfico.
 - `js/navegacion.js`: enlaces de «Abrir en Google Maps» (puro, sin DOM ni red).
 - `js/motor.js`, `js/veredicto.js`: la física y el veredicto. `js/carga.js`: el plan de paradas (puro, sin DOM ni red). `js/precios.js`: precios por hora (forma, validación y precio en un instante). `js/ruta.js`, `js/meteo.js`, `js/lugares.js`, `js/mapa.js`: los servicios y el mapa.

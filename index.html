@@ -3,12 +3,47 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>ViajarEV</title>
-<meta name="description" content="Calcula si hace falta cargar en un viaje en coche eléctrico (batería a lo largo de la ruta, con el tiempo previsto y con más frío y viento desfavorable) y planifica las paradas de carga.">
+<title>ViajarEV · Planificador de viajes en coche eléctrico en España</title>
+<meta name="description" content="Planifica gratis tu viaje en coche eléctrico por España: batería prevista en toda la ruta (desnivel, velocidad y tiempo) y paradas en cargadores rápidos.">
+<link rel="canonical" href="https://viajarev.com/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="ViajarEV">
+<meta property="og:title" content="ViajarEV · Planificador de viajes en coche eléctrico en España">
+<meta property="og:description" content="Planifica gratis tu viaje en coche eléctrico por España: batería prevista en toda la ruta (desnivel, velocidad y tiempo) y paradas en cargadores rápidos.">
+<meta property="og:url" content="https://viajarev.com/">
+<meta property="og:locale" content="es_ES">
+<meta property="og:image" content="https://viajarev.com/img/compartir.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="ViajarEV, planificador de viajes en coche eléctrico">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#1B7A45">
+<script type="application/ld+json">
+{
+ "@context": "https://schema.org",
+ "@type": "WebApplication",
+ "name": "ViajarEV",
+ "url": "https://viajarev.com/",
+ "description": "Planifica gratis tu viaje en coche eléctrico por España: batería prevista en toda la ruta (desnivel, velocidad y tiempo) y paradas en cargadores rápidos.",
+ "applicationCategory": "TravelApplication",
+ "operatingSystem": "Cualquiera (navegador web)",
+ "inLanguage": "es",
+ "areaServed": {
+  "@type": "Country",
+  "name": "España"
+ },
+ "isAccessibleForFree": true,
+ "offers": {
+  "@type": "Offer",
+  "price": "0",
+  "priceCurrency": "EUR"
+ }
+}
+</script>
 <meta name="color-scheme" content="light">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231B7A45'/%3E%3Cpath d='M18 4 8 18h7l-1 10 10-14h-7z' fill='%23fff'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="vendor/leaflet/leaflet.css">
-<link rel="stylesheet" href="css/app.css?v=fb4f0d3f">
+<link rel="stylesheet" href="css/app.css?v=a94691b7">
 <script src="vendor/leaflet/leaflet.js"></script>
 <!-- versiones: las escribe tools/version.mjs; no se editan a mano -->
 <script type="importmap">
@@ -47,7 +82,8 @@
 <header class="cabecera">
   <div class="cabecera-texto">
     <h1>ViajarEV</h1>
-    <p class="subtitulo">¿Hace falta recargar la batería en el viaje? Y si es necesario, ¿dónde lo hacemos?</p>
+    <p class="subtitulo">¿Necesito recargar la batería en el viaje? Y si es necesario, ¿dónde lo hago?</p>
+    <p class="intro">ViajarEV calcula con qué batería llegas a tu destino en coche eléctrico, según la ruta, el desnivel, la velocidad y el tiempo previsto (temperatura, viento y lluvia). Si hace falta parar, te propone dónde recargar entre miles de estaciones de carga rápida de toda España, con su precio aproximado. Gratis, sin registro y sin publicidad.</p>
   </div>
   <button type="button" id="abrir-favoritos" class="enlace-boton">★ Mis favoritos</button>
 </header>
