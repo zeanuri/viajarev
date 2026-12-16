@@ -47,7 +47,7 @@ npm; corre en Node ≥ 24 (línea de órdenes y pruebas, `node --test`) y en el 
 - Ningún dato personal en el repo. Los casos de prueba salen de **puntos públicos** (centro de Bilbao,
   catedral de Burgos, Puerta del Sol), nunca de «casa».
 - localStorage solo con claves que empiezan por `PREFIJO` (`calcConsumo:`; la ficha del coche es `calcConsumo:coche:v1`), porque el origen
-  `zeanuri.github.io` lo comparten todas las páginas del usuario.
+  lo compartían todas las páginas del usuario (`zeanuri.github.io`, hasta el 16-dic-2026; desde entonces la app va en `viajarev.com`).
 - Sin recursos de terceros que no hagan falta (nada de Google Fonts; fuentes del sistema). Leaflet,
   copiado en `vendor/`.
 
