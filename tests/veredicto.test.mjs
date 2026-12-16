@@ -110,6 +110,41 @@ test("salirCon con tope: una bajada que regenera hasta el 100 % se corrige simul
   assert.ok(Math.abs(x.socMin - MARGEN_RUTA) < 1e-8 && x.socFin >= 10 - 1e-8);
 });
 
+test("salirCon: si ni saliendo con el 100 % llega, no devuelve un valor ≤ 100 (ruta que empieza en bajada, tope contra el 100 %)", () => {
+  // 30 km de bajada a 40 km/h (la regeneración choca con el tope del 100 % nada más salir) y luego llano; el largo del llano se ajusta
+  // para que con el 100 % falten entre 0,1 y 2 puntos
+  for (const dh of [-1500, -3000, -5000]) {
+    const ruta = (largo) => [...tramosSinteticos(30, { dhTotal: dh, v: 40, alt0: -dh }),
+      ...tramosSinteticos(largo, { v: 120 }).map((x) => ({ ...x, km0: x.km0 + 30, alt: 0 }))];
+    const falta100 = (largo) => { const x = sim(base({ tramos: ruta(largo) }), 100); return Math.max(10 - x.socFin, MARGEN_RUTA - x.socMin); };
+    let largo = 100;
+    while (falta100(largo) < 0.3 && largo < 1000) largo += 0.1;
+    const a = base({ tramos: ruta(largo), soc0: 50, minimo: 10 });
+    const f = falta100(largo);
+    assert.ok(f > 0.1 && f < 2, `dh ${dh}: con el 100 % faltan ${f}`);
+    const r = evaluarTrayecto(a);
+    assert.ok(r.salirCon.central > 100 + 1e-9, `dh ${dh}: salirCon.central = ${r.salirCon.central} con el 100 % faltando ${f}`);
+    assert.ok(Math.abs(r.salirCon.central - (100 + f)) < 1e-8, `${r.salirCon.central} ≠ ${100 + f}`);
+  }
+});
+
+test("salirCon: con tope contra el 100 % pero con solución ≤ 100, el resultado cumple las dos condiciones (bisección)", () => {
+  const ruta = (largo) => [...tramosSinteticos(30, { dhTotal: -3000, v: 40, alt0: 3000 }),
+    ...tramosSinteticos(largo, { v: 120 }).map((x) => ({ ...x, km0: x.km0 + 30, alt: 0 }))];
+  const falta100 = (largo) => { const x = sim(base({ tramos: ruta(largo) }), 100); return Math.max(10 - x.socFin, MARGEN_RUTA - x.socMin); };
+  let largo = 50;
+  while (falta100(largo) < -1 && largo < 1000) largo += 0.5; // con el 100 % sobran como mucho ~1 punto
+  const a = base({ tramos: ruta(largo), soc0: 50, minimo: 10 });
+  const r = evaluarTrayecto(a);
+  const s = r.salirCon.central;
+  assert.ok(s <= 100 + 1e-9, `${s}`);
+  const x = sim(a, s);
+  assert.ok(x.socMin >= MARGEN_RUTA - 1e-8 && x.socFin >= 10 - 1e-8, `${x.socMin} ${x.socFin}`);
+  // y es el mínimo: con algo menos ya no llega
+  const y = sim(a, s - 0.01);
+  assert.ok(y.socMin < MARGEN_RUTA - 1e-9 || y.socFin < 10 - 1e-9);
+});
+
 test("palancas: salirCon100 y masDespacio", () => {
   const g = gasto(base());
   const a = base({ soc0: g.c - 8 });

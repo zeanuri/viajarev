@@ -21,7 +21,7 @@ import { instanteMadrid } from "../js/meteo.js";
 import { MAX_POR } from "../js/ruta.js";
 import {
   textosTrayecto, tablaDetalle, definicionVeredicto, notaTiempo, lineaPeso, textoVelocidad, numero, NB, NOTA_CONSUMO, textoCoche,
-  tituloTrayecto, textosPlan, nombrePago, NOTA_PLAN, NOTA_CENSO, AVISO_SIN_CENSO, usaCenso, notaPrecioVariable,
+  tituloTrayecto, textosPlan, nombrePago, NOTA_PLAN, NOTA_CENSO, NOTA_DIRECTO, AVISO_SIN_CENSO, usaCenso, notaPrecioVariable,
 } from "../js/vista.js";
 
 // Los parámetros del C-HR+ (datos/vehiculo.json): de ellos sale el consumo de referencia del motor, que convierte --referencia en el factor del cálculo
@@ -260,7 +260,7 @@ export function entradaDeArgumentos(a, P = P_DEFECTO) {
   };
 }
 
-function imprimirPlan(viaje, estado) {
+export function imprimirPlan(viaje, estado) {
   console.log(`
 Planificar la carga · Cómo pagas: ${nombrePago(estado.pago)}`);
   for (const t of viaje.trayectos) {
@@ -276,6 +276,7 @@ ${sn(tituloTrayecto(t))}`);
   console.log(`
 ${NOTA_PLAN}`);
   if (viaje.trayectos.some((t) => usaCenso(estado[t.id]))) console.log(NOTA_CENSO);
+  if (estado.pago === "directo") console.log(NOTA_DIRECTO);   // como la página: bajo la nota del censo
   const variable = notaPrecioVariable(viaje.trayectos.flatMap((t) => estado[t.id]?.paradas ?? []));
   if (variable) console.log(variable);
   if (estado.sinCenso) console.log(AVISO_SIN_CENSO);

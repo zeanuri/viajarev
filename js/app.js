@@ -652,7 +652,7 @@ async function iniciar() {
       if (!paradas.length) return;
       mapaIdaActual = mapaDeLaIda(ida, { siempre: true });
       zonaPlan.after(mapaIdaActual.elemento);
-      try { mapaResultado = crearMapa(mapaIdaActual.caja); } catch (e) {
+      try { mapaResultado = crearMapa(mapaIdaActual.caja, { interactivo: false }); } catch (e) {
         console.error(e);
         mapaIdaActual.caja.replaceChildren(h("p", { class: "ayuda" }, "No se ha podido dibujar el mapa."));
         return;
@@ -1285,7 +1285,7 @@ async function iniciar() {
     ].filter(Boolean));
     if (mapaIda) {
       try {
-        mapaResultado = crearMapa(mapaIda.caja);
+        mapaResultado = crearMapa(mapaIda.caja, { interactivo: false });
         mostrarRuta(mapaResultado, viaje.trayectos[0].puntos, { marcadores: mapaIda.marcas });
         requestAnimationFrame(() => mapaResultado?.mapa.invalidateSize());
       } catch (e) {
@@ -1319,21 +1319,28 @@ async function iniciar() {
   }
 
   async function ejecutar(entrada) {
-    ultimaEntrada = entrada;
     ocultarErrores();
     ocupado(true);
-    soltarMapaResultado();
-    contenido.replaceChildren();
     iniciarProgreso();
+    // El resultado anterior (y su mapa) se retira cuando el cálculo ya ha pasado la validación de la entrada: calcularViaje avisa del primer
+    // paso solo después de validar (rangos, fechas, masa máxima). Si la entrada no vale, queda el viaje que había y solo salen los errores.
+    let retirado = false;
+    const retirarAnterior = () => {
+      if (retirado) return;
+      retirado = true;
+      ultimaEntrada = entrada;
+      soltarMapaResultado();
+      contenido.replaceChildren();
+    };
     try {
-      const viaje = await calcularViaje(entrada, { P: aplicarCoche(P, coche), alProgreso });
+      const viaje = await calcularViaje(entrada, { P: aplicarCoche(P, coche), alProgreso: (paso) => { retirarAnterior(); alProgreso(paso); } });
       terminarProgreso();
       pintarResultado(viaje);
       seccionResultado.scrollIntoView({ block: "start", behavior: "smooth" });
     } catch (e) {
       terminarProgreso();
       if (e?.servicio === "entrada") mostrarErrores([e.mensaje]);
-      else pintarError(e ?? {});
+      else { retirarAnterior(); pintarError(e ?? {}); }
     } finally {
       ocupado(false);
     }

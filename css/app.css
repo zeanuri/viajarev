@@ -304,12 +304,13 @@ select:focus-visible { border-color: var(--acento); }
 .fila-botones { display: flex; flex-wrap: wrap; gap: 8px; }
 .estado { font-size: 14px; color: var(--texto-2); min-height: 1.3em; }
 .estado.error { color: var(--rojo); font-weight: 600; }
+#linea-peso.error { color: var(--rojo); font-weight: 600; }
 
 /* ---------------------------------------------------------------- puntos intermedios y mapa de la ruta */
 .intermedios { display: flex; flex-direction: column; gap: 14px; }
 .intermedios:empty { display: none; }
 .intermedio { position: relative; padding-left: 12px; border-left: 4px solid var(--acento); }
-.intermedio .quitar-por { position: absolute; top: -2px; right: 0; min-height: 28px; }
+.intermedio .quitar-por { position: absolute; top: -2px; right: 0; min-height: 28px; color: var(--rojo); }
 .fila-por { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
 .fila-por[hidden] { display: none; }
 .marca-num {

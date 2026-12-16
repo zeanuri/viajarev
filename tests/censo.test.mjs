@@ -13,7 +13,7 @@ import { parametros, tramosSinteticos, meteoFija, masa } from "../js/motor.js";
 import { evaluarTrayecto } from "../js/veredicto.js";
 import { PAGOS, PAGO_DEFECTO, MIN_POR_PARADA, MARGEN_EMPATE_MIN, TOPE_CARGA } from "../js/contrato.js";
 import { leerGuardado } from "../js/formulario.js";
-import { leerArgumentos, pagoDeArgumentos } from "../cli/calcular.mjs";
+import { leerArgumentos, pagoDeArgumentos, imprimirPlan } from "../cli/calcular.mjs";
 import { planificar, alternativas, distanciaKm, precioDe, tarifaDe } from "../js/carga.js";
 import { precioMaximo } from "../js/precios.js";
 import { planificarViaje, cargarDatosCarga } from "../js/calculo.js";
@@ -257,8 +257,11 @@ test("precios aproximados: media de los sitios de la tabla por operador; sin pre
   assert.deepEqual(OPERADORES.porDefecto, { toyota_go: 0.65, toyota_active: 0.58, toyota_activeplus: 0.53 });
   assert.deepEqual(p("TotalEnergies"), { directo: 0.65, toyota_go: 0.65, toyota_active: 0.58, toyota_activeplus: 0.53, zunder_app: null, tesla_app: null });
   assert.equal(p("Iberdrola").toyota_go, 0.65, "Iberdrola (sin bp pulse) no tiene precio propio en la tabla");
-  // una tarifa sin precio de un operador que sí tiene otras (Wenea sin Active): la de por defecto en esa tarifa
-  assert.deepEqual(p("Wenea"), { directo: 0.65, toyota_go: 0.65, toyota_active: 0.58, toyota_activeplus: 0.58, zunder_app: null, tesla_app: null });
+  // Wenea: su Active, leído el 16-dic-2026 en Milagros (hasta entonces faltaba y valía el de por defecto)
+  assert.deepEqual(p("Wenea"), { directo: 0.65, toyota_go: 0.65, toyota_active: 0.62, toyota_activeplus: 0.58, zunder_app: null, tesla_app: null });
+  // una tarifa sin precio de un operador que sí tiene otras: la de por defecto en esa tarifa (operador de prueba; hoy ninguno de la tabla está así)
+  const sinActive = { marca: "Prueba", aceptaToyota: true, preciosAprox: { toyota_go: 0.65, toyota_activeplus: 0.58, zunder_app: null, tesla_app: null } };
+  assert.deepEqual(preciosDeOperador(sinActive, INDICE), { directo: 0.65, toyota_go: 0.65, toyota_active: 0.58, toyota_activeplus: 0.58, zunder_app: null, tesla_app: null });
   // Tesla: la tarjeta no vale, la app sí
   assert.deepEqual(p("Tesla"), { directo: 0.52, toyota_go: null, toyota_active: null, toyota_activeplus: null, zunder_app: null, tesla_app: 0.52 });
   assert.deepEqual(p("Carrefour"), { directo: 0.65, toyota_go: null, toyota_active: null, toyota_activeplus: null, zunder_app: null, tesla_app: null }, "no acepta la tarjeta: solo pago directo, con el precio por defecto");
@@ -585,10 +588,23 @@ test("«Proponer un cargador que falta» (pie) y la frase de privacidad; las par
   assert.equal(asunto, "ViajarEV: proponer un cargador");
   assert.deepEqual(cuerpo.split("\n").filter((l) => l.endsWith(":")), ["Nombre del sitio:", "Dirección o enlace de mapa:", "Operador:", "Potencia (kW):", "Número de cargadores:", "Precio (si lo sabes):"]);
   const texto = html.replace(/<[^>]+>/g, "").replace(/\s+/g, " ");
-  assert.ok(texto.includes("Lo que cuentas se envía por tu correo; solo lleva los datos del cargador y lo que escribas."));
-  assert.equal(FRASE_PRIVACIDAD_AVISOS, "Lo que cuentas se envía por tu correo; solo lleva los datos del cargador y lo que escribas.");
+  assert.ok(texto.includes("Lo que cuentas se envía por tu correo; solo lleva los datos del cargador, el modelo de tu coche con su potencia máxima de carga y lo que escribas."));
+  assert.equal(FRASE_PRIVACIDAD_AVISOS, "Lo que cuentas se envía por tu correo; solo lleva los datos del cargador, el modelo de tu coche con su potencia máxima de carga y lo que escribas.");
   const app = readFileSync(join(raiz, "js", "app.js"), "utf8");
   assert.equal(TEXTO_INFORMAR, "Contar cómo funciona este cargador");
   assert.match(app, /enlaceInforme\(estadoPlan\[t\.id\]\.paradas\[i\]\.cargador/);
   assert.match(app, /enlaceInforme\(a\.cargador, a\.precio, a\.precioAprox, a\.precioFranja, a\.precioRango\)/);
+});
+
+test("CLI: con --pago directo el plan imprime la nota del precio aproximado (como la página); con otra forma de pago, no", () => {
+  const salida = (pago) => {
+    const lineas = [];
+    const previo = console.log;
+    console.log = (...x) => lineas.push(x.join(" "));
+    try { imprimirPlan({ trayectos: [] }, { pago }); } finally { console.log = previo; }
+    return lineas.join("\n");
+  };
+  assert.ok(salida("directo").includes(NOTA_DIRECTO));
+  assert.ok(salida("directo").includes(NOTA_PLAN));
+  assert.ok(!salida("toyota_go").includes(NOTA_DIRECTO));
 });

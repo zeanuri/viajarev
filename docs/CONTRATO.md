@@ -305,7 +305,7 @@ Solo España peninsular (sin Baleares, Canarias, Ceuta ni Melilla: no hay ruta s
 Además (añadido al cerrar T6): `describir(lat, lon, { fetch, aproximado })` (Nominatim reverse; manda
 el punto a Nominatim, así que **la página solo lo llama cuando el usuario pulsa «Ver su dirección»**,
 nunca al marcar o arrastrar la chincheta), `filtrarFavoritos(texto)`, `sugerir(…, { sesgo, signal })`,
-`crearNominatim`, `crearFavoritos`, y en `mapa.js` `mostrarRuta(mapa, puntos)`. Errores con `mensaje`
+`crearNominatim`, `crearFavoritos`, y en `mapa.js` `mostrarRuta(mapa, puntos)` (cada marcador con nombre lleva además una ventana con ese nombre, visible al tocarlo) y `crearMapa(caja, { interactivo })` (`interactivo: false` en los mapas de solo lectura del resultado: tocar el mapa no pone chincheta). Errores con `mensaje`
 y `servicio` (`"photon"` | `"nominatim"`). Photon no admite `lang=es`: los nombres llegan en la forma
 local («Bizkaia»).
 
@@ -343,7 +343,7 @@ En cada parada se carga lo justo para la siguiente parada o el destino (hasta el
 Con tope 100 % las paradas que pasan del 80 % llevan `sobre80` y el plan `topeUsado: 100`. Una parada sin nada que cargar
 no existe. **Elección (decisión del usuario, 28-nov; sustituye a «menos paradas primero»):** gana el plan de **menor tiempo total** (conducir + desvíos + cargar +
 `MIN_POR_PARADA` = 10 min por parada; el mismo tiempo que se muestra en «viaje …»). Si varios planes quedan a `MARGEN_EMPATE_MIN` = 5 min o menos del mejor, gana el
-que tiene **menos paradas del censo** (más de la lista revisada); si siguen iguales, menos paradas; después, el más barato (euros). **Elegir entre capas:** no se compara `minutosTotal` sino la **puntuación** `puntuacion(plan) = minutosTotal + (PENALIZACION_PARADA_MIN − MIN_POR_PARADA) × paradas`, es decir, cada parada
+que tiene **menos paradas del censo** (más de la lista revisada); si siguen iguales, menos paradas. Con las mismas paradas gana el más rápido: el precio solo desempata a igualdad de minutos (en la búsqueda, 1 € pesa 0,000001 min; decisión del usuario, 16-dic-2026: no se cambian minutos por céntimos). **Elegir entre capas:** no se compara `minutosTotal` sino la **puntuación** `puntuacion(plan) = minutosTotal + (PENALIZACION_PARADA_MIN − MIN_POR_PARADA) × paradas`, es decir, cada parada
 cuenta `PENALIZACION_PARADA_MIN` = 20 min (usuario, 28-nov: «Bilbao-Madrid 2 paradas ni hablar»: 10 de gestión que se muestran + 10 de preferir menos paradas); el tiempo mostrado sigue con 10 por parada. **Paradas** (usuario, 11-dic): selector `#menos-paradas` del panel del plan, junto a los otros dos, que fija cuánto cuenta cada parada **solo al elegir** entre planes (`puntuacion(plan, nivel)` de `carga.js`, y la comparación 80 %/100 % de `buscarPlan`): «Las justas para ir más rápido» (`rapido`: 10 min, es decir, solo la gestión, sin preferencia por menos paradas: la llegada más rápida; **el de por defecto**, usuario, 11-dic), «Equilibrado» (`equilibrado`: 20 min = `PENALIZACION_PARADA_MIN`; el de por defecto hasta el 11-dic) y «Las menos posibles» (`minimas`: 40 min). La app siempre muestra el tiempo real: `MIN_POR_PARADA`, `minutosGestion` y `minutosTotal` no dependen del nivel. Opción `menosParadas` de `planificar` y de `planificarViaje` (validada contra `NIVELES_PARADAS`; devuelta en el estado junto a `potenciaMin` y `tomasMin`); cambiarla recalcula el plan desde cero. Con «equilibrado», o sin la opción, el plan es exactamente el de antes de existir el selector.
 El empate (`MARGEN_EMPATE_MIN`) se mide con la puntuación. **Tope de carga:** `buscarPlan` calcula el mejor plan con tope 80 % y el mejor con tope 100 % y elige por puntuación: el de 100 % solo gana
 si mejora por más de `MARGEN_EMPATE_MIN` (una parada por encima del 80 %, más lenta, gana a dos al 80 % cuando ahorra tiempo y paradas; si solo uno de los dos existe, ese). **«Lo justo» en cada parada no cambia**:
@@ -411,7 +411,7 @@ y `alternativasViaje(viaje, estado, id, indice, datos)` operan sobre un trayecto
 vuelta** (`args.cargaDestino = { lat, lon }` = el destino de la ida, que `argumentosPlan` de `calculo.js` pone), si no hay plan con las reglas normales (tope 80 % y, si no cabe, 100 %)
 la primera parada es una carga en un cargador de la lista a ≤ `RADIO_CARGA_DESTINO_KM` (10 km; las paradas de ruta siguen en 3 km) del origen de la vuelta y con precio para la forma de pago. Excepción al margen solo para esa parada: llega con
 `salida − energía de la media vuelta de desvío`, recortado a 0 (si queda por debajo de 0, no vale); se carga lo justo para seguir con las reglas normales (mismo tope) y el resto de la vuelta
-se planifica como siempre. La elección es global, con el criterio de arriba (menor tiempo total, empate a ±5 min por menos paradas del censo, menos paradas y menos euros). Esa parada lleva
+se planifica como siempre. La elección es global, con el criterio de arriba (menor tiempo total, empate a ±5 min por menos paradas del censo y menos paradas; el precio, solo a igualdad de minutos). Esa parada lleva
 `enDestino: true` y `id = "destino:<id del cargador>"` (la clave con la que se identifica en `cambiarParada`/`alternativas`, para que una misma estación pueda ser también parada de ruta), y el plan,
 `cargaDestino: true`. Sus «Cambiar» son los otros cargadores de destino; las demás paradas no ofrecen cargadores de destino. Si no hay ningún cargador a ≤ 10 km del destino con precio para el pago,
 el plan sigue sin plan y lleva `sinCargaDestino: true` (texto: «Con los cargadores rápidos conocidos no se puede hacer este trayecto. No hay cargadores rápidos a menos de 10 km del destino.»). El desvío se cuenta igual (2 × 1,3 × distancia en línea recta) y se muestra si es ≥ 0,5 km.. Si la vuelta ya
@@ -448,8 +448,8 @@ la nota `NOTA_DIRECTO`; la CLI acepta `--pago directo`.
 (nombre, operador, id —el de la lista revisada o `censo-…`—, lat/lon con 5 decimales, «lista revisada» o «censo oficial (sin revisar)», potencia y cargadores que muestra la app, precio mostrado con su
 forma de pago y «≈» si lo lleva, fecha) y una plantilla para rellenar (fecha de la carga, ¿funcionó?, cargadores funcionando/averiados, potencia máxima recibida y modelo de coche, % y minutos, precio
 pagado y forma de pago, espera, otros). Al pie de la página, «Proponer un cargador que falta»: cuerpo guía (sitio, dirección o mapa, operador, potencia, nº de cargadores, precio). **Privacidad:** el
-correo NO lleva origen, destino, favoritos ni nada del viaje; solo los datos del cargador y lo que escriba el usuario (frase en el pie: «Lo que cuentas se envía por tu correo; solo lleva los datos del
-cargador y lo que escribas.»).
+correo NO lleva origen, destino, favoritos ni nada del viaje; solo los datos del cargador, el modelo del coche con su potencia máxima de carga y lo que escriba el usuario (frase en el pie: «Lo que cuentas se envía
+por tu correo; solo lleva los datos del cargador, el modelo de tu coche con su potencia máxima de carga y lo que escribas.»).
 
 **Mi coche (decisión del usuario, 28-nov).** Ver § Mi coche, más abajo: la batería y la potencia máxima de carga de la ficha entran en la carga (`datos.P` y `datos.cargaMaxKw` de `planificarViaje`) y el nombre y la potencia, en el correo.
 

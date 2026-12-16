@@ -388,7 +388,8 @@ function evaluar(ctx, seq, tope) {
 /**
  * Búsqueda del plan (criterio del usuario, 28-nov): gana el de MENOR TIEMPO TOTAL (conducir + desvíos + cargar + MIN_POR_PARADA por parada).
  * Si varios quedan a ≤ MARGEN_EMPATE_MIN minutos del mejor, gana el que tiene menos paradas del censo (más de la lista revisada); si siguen
- * iguales, menos paradas; después, el más barato. Devuelve el plan (ya evaluado) o null.
+ * iguales, menos paradas. Con las mismas paradas gana el más rápido: el precio solo desempata a igualdad de minutos (costeParada; decisión
+ * del usuario, 16-dic-2026). Devuelve el plan (ya evaluado) o null.
  *
  * Programación dinámica por capas: la capa k tiene el mejor tiempo con k paradas, para cada estado (parada anterior, parada siguiente) y
  * para cada número c de paradas del censo (así el desempate de la lista revisada se aplica de verdad, no solo a igualdad exacta). Una etiqueta
@@ -468,7 +469,7 @@ function buscar(ctx, tope) {
   const mejorT = Math.min(...planes.map((x) => puntuacion(x.plan, ctx.menosParadas)));
   const dentro = planes.filter((x) => puntuacion(x.plan, ctx.menosParadas) <= mejorT + MARGEN_EMPATE_MIN + 1e-9);
   const nCenso = (p) => p.paradas.filter((x) => x.cargador.sinRevisar).length;
-  dentro.sort((x, y) => nCenso(x.plan) - nCenso(y.plan) || x.plan.paradas.length - y.plan.paradas.length || x.plan.euros - y.plan.euros || x.plan.minutosTotal - y.plan.minutosTotal);
+  dentro.sort((x, y) => nCenso(x.plan) - nCenso(y.plan) || x.plan.paradas.length - y.plan.paradas.length || x.plan.minutosTotal - y.plan.minutosTotal || x.plan.euros - y.plan.euros);
   return dentro[0].plan;
 }
 

@@ -310,18 +310,18 @@
     "tomasCc": 8,
     "precios": {
       "toyota_go": 0.65,
-      "toyota_active": null,
+      "toyota_active": 0.62,
       "toyota_activeplus": 0.58,
       "zunder_app": null,
       "tesla_app": null
     },
     "tesla": null,
     "fechaPrecios": {
-      "toyota": "2026-11-27"
+      "toyota": "2026-12-16"
     },
     "fuenteCoordenadas": "https://www.openstreetmap.org/node/5876490800",
     "comprobado": "Nodo OSM de recarga sin etiquetar a 55 m del restaurante El Lagar de Milagros (Nominatim). En el mismo conjunto está la gasolinera Moeve de Pardilla: este nodo podría ser el de Wenea o el de Moeve.",
-    "notas": "En Milagros no se pidió el precio de Active."
+    "notas": "Precio de Active leído el 16-dic-2026 en el mapa oficial de Toyota Charging Network (el 27-nov no se pidió); Go y Active+, iguales ese día."
   },
   {
     "id": "ionity-milagros",
@@ -334,18 +334,18 @@
     "tomasCc": 2,
     "precios": {
       "toyota_go": 0.69,
-      "toyota_active": null,
+      "toyota_active": 0.59,
       "toyota_activeplus": 0.52,
       "zunder_app": null,
       "tesla_app": null
     },
     "tesla": null,
     "fechaPrecios": {
-      "toyota": "2026-11-27"
+      "toyota": "2026-12-16"
     },
     "fuenteCoordenadas": "https://www.openstreetmap.org/node/9070515473",
     "comprobado": "Nodo OSM «Ionity Milagros» (2 CCS, 350 kW: coincide con la tabla Toyota); Nominatim da el mismo punto.",
-    "notas": "En Milagros no se pidió el precio de Active."
+    "notas": "Precio de Active leído el 16-dic-2026 en el mapa oficial de Toyota Charging Network (el 27-nov no se pidió); Go y Active+, iguales ese día."
   },
   {
     "id": "pardilla-moeve",
@@ -358,18 +358,18 @@
     "tomasCc": 1,
     "precios": {
       "toyota_go": 0.67,
-      "toyota_active": null,
+      "toyota_active": 0.57,
       "toyota_activeplus": 0.5,
       "zunder_app": null,
       "tesla_app": null
     },
     "tesla": null,
     "fechaPrecios": {
-      "toyota": "2026-11-27"
+      "toyota": "2026-12-16"
     },
     "fuenteCoordenadas": "https://nominatim.openstreetmap.org/search?q=Moeve+Pardilla+Burgos&format=jsonv2",
     "comprobado": "Posición de la gasolinera Moeve de Pardilla (Nominatim). El cargador no está etiquetado en OSM: sin verificar a pie de poste.",
-    "notas": "En Milagros no se pidió el precio de Active."
+    "notas": "Precio de Active leído el 16-dic-2026 en el mapa oficial de Toyota Charging Network (el 27-nov no se pidió); Go y Active+, iguales ese día."
   },
   {
     "id": "aranda-vendimia-endesa",

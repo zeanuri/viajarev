@@ -37,9 +37,25 @@ export const llega = (r, minimo = 0) => falta(r, minimo) <= EPS;
 function salirConNecesario(a, esc, soc0, r, minimo) {
   let s = soc0 + Math.max(minimo - r.socFin, MARGEN_RUTA - r.socMin);
   if (s > 100) return s;
+  const error = (x) => Math.max(minimo - x.socFin, MARGEN_RUTA - x.socMin);
+  const e0 = error(correr(a, s, esc));
+  if (Math.abs(e0) < 1e-9) return s;
+  if (e0 > 0) {
+    // Falta batería y s es una cota baja (el tope de 100 % solo resta efecto). Si ni con 100 % llega, devuelve > 100 (100 + lo que falta con 100 %);
+    // si no, bisección entre s y 100: el punto de partida de un trayecto que empieza en bajada se atasca contra el tope y la iteración no avanza.
+    const e100 = error(correr(a, 100, esc));
+    if (e100 > EPS) return 100 + e100;
+    let lo = s;
+    let hi = 100;
+    for (let i = 0; i < 60; i++) {
+      const mid = (lo + hi) / 2;
+      if (error(correr(a, mid, esc)) <= EPS) hi = mid; else lo = mid;
+    }
+    return hi;
+  }
   for (let i = 0; i < 8; i++) {
     const x = correr(a, s, esc);
-    const err = Math.max(minimo - x.socFin, MARGEN_RUTA - x.socMin);
+    const err = error(x);
     if (Math.abs(err) < 1e-9) break;
     s += err;
     if (s > 100) break;

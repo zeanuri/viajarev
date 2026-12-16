@@ -16,7 +16,7 @@ import { parametros, tramosSinteticos } from "../js/motor.js";
 import { instanteMadrid } from "../js/meteo.js";
 import { tituloTrayecto, textoPor, NOTA_CONSUMO } from "../js/vista.js";
 import { guardadoDeFormulario, leerGuardado, puntosPorDelFormulario } from "../js/formulario.js";
-import { mostrarRuta } from "../js/mapa.js";
+import { mostrarRuta, crearMapa } from "../js/mapa.js";
 import { leerArgumentos, entradaDeArgumentos, lugar } from "../cli/calcular.mjs";
 
 const aqui = dirname(fileURLToPath(import.meta.url));
@@ -400,7 +400,7 @@ test("CLI: con 3 --por, error claro (en la lectura y en el proceso, sin red)", (
 
 test("mostrarRuta: dibuja la ruta con marcadores numerados y los sustituye en la llamada siguiente; el texto se escapa", () => {
   const capas = new Set();
-  const nuevo = (tipo, datos) => { const c = { tipo, datos, getBounds: () => ({}) }; c.addTo = () => { capas.add(c); return c; }; return c; };
+  const nuevo = (tipo, datos) => { const c = { tipo, datos, getBounds: () => ({}) }; c.addTo = () => { capas.add(c); return c; }; c.bindPopup = (t) => { c.globo = t; return c; }; return c; };
   const previo = globalThis.L;
   globalThis.L = {
     map: () => ({}),
@@ -419,13 +419,47 @@ test("mostrarRuta: dibuja la ruta con marcadores numerados y los sustituye en la
     assert.deepEqual(marcas.map((m) => m.datos.o.icon.html.match(/>([^<]+)</)[1]), ["A", "1", "2", "B"]);
     assert.ok(marcas[1].datos.o.icon.html.includes("intermedio") && marcas[0].datos.o.icon.html.includes("extremo"));
     assert.equal(marcas[1].datos.o.title, "Pancorbo");
+    assert.equal(marcas[1].globo, "1 Pancorbo", "el mismo texto del title sale en un globo al tocar (en un móvil el title no se ve)");
     mostrarRuta(mapa, pts, { marcadores: [{ lat: 1, lon: 1, texto: "<b>", titulo: "x" }] });
     assert.equal([...capas].filter((c) => c.tipo === "marca").length, 1, "las marcas anteriores se quitan");
     assert.equal([...capas].filter((c) => c.tipo === "linea").length, 1);
     assert.ok(![...capas].some((c) => c.datos?.o?.icon?.html?.includes("<b>")), "el texto no se interpreta como HTML");
+    mostrarRuta(mapa, pts, { marcadores: [{ lat: 1, lon: 1, texto: "A", titulo: "<i>x</i>" }] });
+    assert.equal([...capas].find((c) => c.tipo === "marca").globo, "A &lt;i&gt;x&lt;/i&gt;", "el globo escapa el texto");
     mostrarRuta(mapa, [], {});
     assert.equal(capas.size, 0);
   } finally {
     globalThis.L = previo;
   }
+});
+
+test("crearMapa: el mapa de la ruta del resultado (interactivo: false) no registra el clic que coloca la chincheta; el selector de lugar sí", () => {
+  const previo = globalThis.L;
+  const clics = [];
+  const mapaFalso = { setView() { return this; }, on(ev, f) { if (ev === "click") clics.push(f); }, attributionControl: { setPrefix() {} } };
+  globalThis.L = {
+    map: () => mapaFalso, Icon: { Default: {} },
+    tileLayer: () => ({ addTo() {} }),
+  };
+  try {
+    crearMapa({}, { interactivo: false });
+    assert.equal(clics.length, 0, "solo lectura: un clic no coloca nada");
+    crearMapa({});
+    assert.equal(clics.length, 1, "por defecto, el clic coloca la chincheta");
+  } finally {
+    globalThis.L = previo;
+  }
+});
+
+test("app.js: los mapas del resultado son de solo lectura y una entrada inválida no borra el viaje en pantalla", () => {
+  const app = readFileSync(join(aqui, "..", "js", "app.js"), "utf8");
+  const creaciones = app.match(/crearMapa\([^)]*\)/g) ?? [];
+  assert.equal(creaciones.length, 3, "el selector de lugar y los dos mapas del resultado");
+  assert.equal(creaciones.filter((c) => c.includes("interactivo: false")).length, 2, "solo los dos del resultado van sin clic");
+  assert.ok(creaciones.some((c) => c.includes("alMover")), "el del selector de lugar conserva su clic");
+  // en ejecutar(), el viaje anterior se retira solo desde el primer aviso de progreso (después de validar), no antes de calcularViaje
+  const cuerpo = app.slice(app.indexOf("async function ejecutar(entrada)"), app.indexOf('formulario.addEventListener("submit"'));
+  assert.ok(cuerpo.indexOf("calcularViaje(") < cuerpo.indexOf("retirarAnterior()", cuerpo.indexOf("calcularViaje(")), "se retira dentro del callback de progreso");
+  const antes = cuerpo.slice(0, cuerpo.indexOf("try {"));
+  assert.ok(!/soltarMapaResultado\(\);\s*\n\s*contenido\.replaceChildren\(\);\s*\n\s*iniciarProgreso/.test(antes), "nada se borra antes de validar");
 });

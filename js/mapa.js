@@ -27,8 +27,9 @@ function ajustarImagenes(L) {
 
 // Marcador redondo con un texto («1», «2», «A», «B»): para los puntos intermedios y los extremos de la ruta.
 // Los estilos están en css/app.css (.marca-num). `texto` se escapa: nunca se interpreta como HTML.
+const escapar = (texto) => String(texto).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 function iconoNumerado(L, texto, clase = "") {
-  const t = String(texto).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+  const t = escapar(texto);
   return L.divIcon({ className: "", html: `<span class="marca-num ${clase}">${t}</span>`, iconSize: [28, 28], iconAnchor: [14, 14] });
 }
 
@@ -40,11 +41,12 @@ function iconoNumerado(L, texto, clase = "") {
  *
  * `marca`: texto del marcador («1», «2») para distinguir un punto intermedio de la chincheta normal; se puede cambiar
  * con `marcar(texto)` (al quitar el primero de dos puntos, el segundo pasa a ser el 1).
+ * `interactivo: false`: mapa de solo lectura (el de la ruta del resultado); un clic no coloca ninguna chincheta.
  *
  * Devuelve { mapa (L.Map), marcar(texto), poner(lat, lon, { zoom }), posicion() → {lat, lon} | null, quitar(), destruir() }.
  * `poner` coloca la chincheta y centra sin llamar a `alMover`.
  */
-export function crearMapa(elemento, { lat, lon, zoom, alMover, marca } = {}) {
+export function crearMapa(elemento, { lat, lon, zoom, alMover, marca, interactivo = true } = {}) {
   const L = leaflet();
   ajustarImagenes(L);
 
@@ -80,10 +82,12 @@ export function crearMapa(elemento, { lat, lon, zoom, alMover, marca } = {}) {
 
   if (conPunto) colocar([lat, lon]);
 
-  mapa.on("click", (e) => {
-    colocar(e.latlng);
-    aviso(e.latlng);
-  });
+  if (interactivo) {
+    mapa.on("click", (e) => {
+      colocar(e.latlng);
+      aviso(e.latlng);
+    });
+  }
 
   return {
     mapa,
@@ -128,10 +132,15 @@ export function mostrarRuta(mapa, puntos, { color = "#1B7A45", marcadores = [] }
   rutas.delete(m);
   if (!Array.isArray(puntos) || puntos.length < 2) return null;
   const linea = L.polyline(puntos, { color, weight: 5, opacity: 0.85, lineJoin: "round", interactive: false }).addTo(m);
-  const marcas = marcadores.map((x) => L.marker([x.lat, x.lon], {
-    icon: iconoNumerado(L, x.texto, x.clase ?? (/^\d$/.test(String(x.texto)) ? "intermedio" : "extremo")),
-    title: x.titulo ?? "", keyboard: false,
-  }).addTo(m));
+  // `title` no se ve en un móvil: el mismo texto, «A Nombre», sale también en un globo al tocar el marcador (Leaflet lo interpreta como HTML: se escapa)
+  const marcas = marcadores.map((x) => {
+    const marca = L.marker([x.lat, x.lon], {
+      icon: iconoNumerado(L, x.texto, x.clase ?? (/^\d$/.test(String(x.texto)) ? "intermedio" : "extremo")),
+      title: x.titulo ?? "", keyboard: false,
+    }).addTo(m);
+    if (x.titulo) marca.bindPopup(escapar(`${x.texto} ${x.titulo}`));
+    return marca;
+  });
   rutas.set(m, [linea, ...marcas]);
   m.fitBounds(linea.getBounds(), { padding: [24, 24] });
   return linea;

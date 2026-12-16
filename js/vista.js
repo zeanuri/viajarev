@@ -553,7 +553,7 @@ export function textoAlternativa(a) {
 export const CORREO_DESARROLLO = "developer@zeanuri.com";
 export const TEXTO_INFORMAR = "Contar cómo funciona este cargador";
 export const TEXTO_PROPONER = "Proponer un cargador que falta";
-export const FRASE_PRIVACIDAD_AVISOS = "Lo que cuentas se envía por tu correo; solo lleva los datos del cargador y lo que escribas.";
+export const FRASE_PRIVACIDAD_AVISOS = "Lo que cuentas se envía por tu correo; solo lleva los datos del cargador, el modelo de tu coche con su potencia máxima de carga y lo que escribas.";
 
 const mailto = (asunto, cuerpo) => `mailto:${CORREO_DESARROLLO}?subject=${encodeURIComponent(asunto)}&body=${encodeURIComponent(cuerpo)}`;
 const limpiarLinea = (s) => String(s ?? "").replace(/\s+/g, " ").trim();

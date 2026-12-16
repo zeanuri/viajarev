@@ -359,7 +359,7 @@ test("la página: selectores Marca → Modelo → Versión → Año sin modo man
   assert.ok(texto.includes("Batería y carga aproximadas de los coches: Open EV Data (github.com/KilowattApp/open-ev-data), MIT."));
   assert.equal(ATRIBUCION_OPEN_EV, "Open EV Data (github.com/KilowattApp/open-ev-data), MIT");
   assert.match(html, /<a href="https:\/\/github\.com\/KilowattApp\/open-ev-data"[^>]*>Open EV Data/);
-  assert.ok(texto.includes("Lo que cuentas se envía por tu correo; solo lleva los datos del cargador y lo que escribas."));
+  assert.ok(texto.includes("Lo que cuentas se envía por tu correo; solo lleva los datos del cargador, el modelo de tu coche con su potencia máxima de carga y lo que escribas."));
 });
 
 test("app.js: el listado se carga al abrir la página; sin listado la app no se puede usar (aviso y sin formulario); las fichas guardadas valen solo si son de un grupo de la lista", () => {
