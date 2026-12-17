@@ -1,13 +1,11 @@
-// Textos y cifras de pantalla: funciones puras que convierten el resultado de calcularViaje en lo que ve el usuario.
+// Textos y cifras de pantalla: funciones puras que convierten el `Resultado` de cada trayecto (`evaluarViaje`) en lo que ve el usuario.
 // Castellano de España (coma decimal, punto de miles). Sin DOM: todo lo comprobable está aquí y en tests/vista.test.mjs.
 //
 // Reglas de redondeo (para que el texto nunca contradiga al veredicto, que se decide con los números sin redondear):
 //  · lo que queda al llegar se redondea hacia ABAJO («Llegas con 38 %» si hay 38,9);
-//  · lo que hace falta (salir con N %, hueco) hacia ARRIBA, y un hueco mayor que 0 nunca sale «0 %».
-// «Llegar» = al llegar no bajar del mínimo del usuario y, en ningún punto, no bajar del margen en ruta (MARGEN_RUTA).
-import { ADVERSO, MARGEN_RUTA, RADIO_CARGA_DESTINO_KM, AUTONOMIA_MIN_WLTP_KM } from "./contrato.js";
-import { cruceSoc } from "./motor.js";
-import { falta, llega as llegaEscenario } from "./veredicto.js";
+//  · lo que hace falta (lo que se carga, lo que falta) hacia ARRIBA, y una falta mayor que 0 nunca sale «0 %».
+// «Llegar» = al llegar no bajar del mínimo del usuario y, en ningún punto, no bajar del margen en ruta (10, 15 o 20 %, de los ajustes).
+import { ADVERSO, MARGEN_DEFECTO, RADIO_CARGA_DESTINO_KM, AUTONOMIA_MIN_WLTP_KM } from "./contrato.js";
 import { partesMadrid } from "./meteo.js";
 import { precioMaximo, rangoPrecio } from "./precios.js";
 import { TERMINOS, enterosDelDesglose, porcentajesMeteo } from "./desglose.js";
@@ -46,8 +44,6 @@ export function numero(x, dec = 0) {
 export const pctAbajo = (x) => `${numero(Math.floor(x + EPS))}${NB}%`;
 /** Porcentaje hacia arriba, para lo que hace falta: 38,1 → «39 %». */
 export const pctArriba = (x) => `${numero(Math.ceil(x - EPS))}${NB}%`;
-/** Lo que falta: hacia arriba y nunca «0 %» si falta algo (un hueco de 0,0000001 sigue siendo un hueco). */
-export const pctFalta = (x) => `${numero(Math.max(1, Math.ceil(x - EPS)))}${NB}%`;
 /** Porcentaje entero tal cual (entradas del usuario). */
 export const pct = (x) => `${numero(x)}${NB}%`;
 
@@ -102,9 +98,6 @@ export function rangoTemperatura(res) {
 
 // ------------------------------------------------------------------------------------------------ etiquetas
 
-export const ETIQUETAS = { sin_carga: "Sin carga", recomendada: "Carga recomendada", necesaria: "Carga necesaria" };
-export const etiquetaVeredicto = (v) => ETIQUETAS[v] ?? v;
-
 export const NOMBRE_TRAYECTO = { ida: "Ida", vuelta: "Vuelta" };
 
 /** «por Lerma» o «por Lerma y Aranda»: los puntos intermedios del trayecto, o "" si no hay. */
@@ -122,14 +115,8 @@ export function tituloTrayecto(t) {
 /** Nota junto al consumo (contraste del 27-nov-2026 con viajes reales de otros dueños del C-HR+). */
 export const NOTA_CONSUMO = "El consumo en kWh/100 km sale de media un 9 % por encima del que marca el ordenador del coche; el % de batería, que es lo que decide si llegas, cuadra.";
 
-/** «164 km · ≈ 1 h 33 min» (distancia de la ruta y tiempo de conducción previsto). */
-export function distanciaTiempo(t) {
-  return `${km(t.km)} · ≈ ${duracionRango(t.evaluacion.central)}`;
-}
-
 /** Frase de ayuda del tiempo de conducción, bajo la tabla: solo si algún trayecto lo muestra como rango; si no, null. */
 export const NOTA_TIEMPO = "Tiempo de conducción: la primera cifra es a la velocidad que has elegido; la segunda, con las velocidades habituales de cada vía.";
-export const notaTiempo = (trayectos) => (trayectos.some((t) => hayRangoTiempo(t.evaluacion.central)) ? NOTA_TIEMPO : null);
 
 /** Fuente del tiempo de un trayecto, tal como se rotula bajo su tarjeta. */
 export function fuenteTiempo(t) {
@@ -195,42 +182,9 @@ export function lineaPeso(masaKg, pesoOcupante = 75) {
 
 // ------------------------------------------------------------------------------------------------ frases de un trayecto
 
-const MAS_FRIO = "con más frío y viento desfavorable";
 
-/** El campo opcional «Salgo de vuelta con» (el % con el que sale la vuelta cuando el usuario carga en el destino por su cuenta). */
-export const CAMPO_SALGO_VUELTA = "«Salgo de vuelta con»";
-/** «La vuelta sale con el 80 % que has indicado.» (con el campo «Salgo de vuelta con» lleno). */
-export const textoSalidaIndicada = (n) => `La vuelta sale con el ${numeroCorto(n)}${NB}% que has indicado.`;
 /** Lo que no cuenta la app con «Salgo de vuelta con»: se muestra una sola vez, en la tarjeta de la vuelta. */
 export const NOTA_CARGA_PROPIA = "La energía y el coste de esa carga en el destino no se cuentan: la app no conoce su precio.";
-
-// «llegas con X %» / «no llegas, te faltaría Y %» (r = { socMin, socFin } de un escenario o de una palanca)
-function llega(r, minimo) {
-  return llegaEscenario(r, minimo)
-    ? `llegas con ${pctAbajo(r.socFin)}`
-    : `no llegas, te faltaría ${pctFalta(falta(r, minimo))}`;
-}
-function llegaAdverso(r, minimo) {
-  return llegaEscenario(r, minimo) ? `${pctAbajo(r.socFin)} ${MAS_FRIO}` : `no llegas ${MAS_FRIO}`;
-}
-
-// Una palanca: «Saliendo con el 100 % llegas con 52 % (46 % con más frío y viento desfavorable).»
-function frasePalanca(cabecera, central, adverso, minimo) {
-  return `${cabecera} ${llega(central, minimo)} (${llegaAdverso(adverso, minimo)}).`;
-}
-
-/**
- * Por qué no llega un escenario, para la explicación y el texto del gráfico:
- *  · { margen: true, km } si baja del margen en ruta (km = dónde, o null si no se localiza);
- *  · { margen: false, minimo: true } si solo falla el mínimo al llegar;
- *  · null si llega.
- * Si fallan las dos, manda el margen (es el que tiene un «dónde»).
- */
-export function causaFallo(r, minimo = 0) {
-  if (llegaEscenario(r, minimo)) return null;
-  if (r.socMin < MARGEN_RUTA - EPS) return { margen: true, minimo: r.socFin < minimo - EPS, km: cruceSoc(r, MARGEN_RUTA) };
-  return { margen: false, minimo: true, km: null };
-}
 
 /** Entero con signo para los desgloses: «+9», «−6» (con el menos tipográfico) y «0». */
 const conSigno = (n) => (n > 0 ? `+${numero(n)}` : n < 0 ? `−${numero(-n)}` : "0");
@@ -266,152 +220,6 @@ export function textosDesglose(d) {
   return { meteorologia, porQue };
 }
 
-/**
- * Textos de la tarjeta de un trayecto. `socVuelta` (opcional, % de «Salgo de vuelta con»): con valor, en la vuelta la salida es la que ha indicado el usuario
- * (no la que deja la ida) y la tarjeta lo dice (`explicacion`) y añade `nota` (lo que no se cuenta); vacío o sin él, los textos de siempre y sin `nota`.
- * Decisiones de redacción (la tarea no las fija):
- *  · sin carga y recomendada: «Llegas con X %» (central); «recomendada» añade qué pasa con más frío y viento desfavorable.
- *  · necesaria (ida o vuelta): «Sal de {origen} con al menos N %»; si N pasa de 100, «Ni saliendo con el 100 % llegas».
- *  · «llegar» = llegar con al menos el mínimo y no bajar del margen en ruta (10 %) en ningún punto; «llegas con X» es la batería al llegar.
- */
-export function textosTrayecto(t, { minimo = 0, socVuelta = null } = {}) {
-  const ev = t.evaluacion;
-  const { central: c, adverso: a } = ev;
-  const m = minimo;
-  const conMinimo = m > 0;
-  const soc0 = c.socNodo[0];
-  const esVuelta = t.id === "vuelta";
-  const fijo = esVuelta && typeof socVuelta === "number" && Number.isFinite(socVuelta); // la vuelta sale con el % que ha indicado el usuario
-  const salida = fijo ? textoSalidaIndicada(socVuelta) : null;
-  const salvo = conMinimo ? ` (tu mínimo es ${pct(m)})` : "";
-  const o = {
-    titulo: tituloTrayecto(t),
-    distanciaTiempo: distanciaTiempo(t),
-    reparto: repartoVia(t.tramos),
-    veredicto: ev.veredicto,
-    etiqueta: etiquetaVeredicto(ev.veredicto),
-    principal: "",
-    secundaria: null,
-    hueco: null,
-    explicacion: null,
-    palancas: [],
-    fuente: fuenteTiempo(t),
-    avisos: t.avisos ?? [],
-    ...textosDesglose(t.desglose),
-  };
-  if (fijo) o.nota = NOTA_CARGA_PROPIA;
-
-  if (ev.veredicto === "sin_carga") {
-    o.principal = `Llegas con ${pctAbajo(c.socFin)}${salvo}`;
-    o.secundaria = `Con más frío y viento desfavorable, ${pctAbajo(a.socFin)}.`;
-    if (fijo) o.explicacion = salida;
-    return o;
-  }
-
-  if (ev.veredicto === "recomendada") {
-    o.principal = `Llegas con ${pctAbajo(c.socFin)}${salvo}`;
-    o.secundaria = `Con más frío y viento desfavorable no llegas: te faltaría ${pctFalta(falta(a, m))}.`;
-    if (fijo) o.explicacion = salida;
-  } else {
-    const n = ev.salirCon.central;
-    const sale = `Sal de ${t.de.nombre}`;
-    if (n <= 100 + EPS) {
-      o.principal = `${sale} con al menos ${pctArriba(n)}${conMinimo ? ` para llegar con un mínimo de ${pct(m)}` : ""}${fijo ? ` (súbelo en ${CAMPO_SALGO_VUELTA})` : ""}`;
-    } else {
-      const al100 = ev.palancas.salirCon100;
-      o.principal = `Ni saliendo con el 100${NB}% llegas: te faltaría ${pctFalta(falta({ socMin: al100.socMinCentral, socFin: al100.socFinCentral }, m))}`;
-    }
-    const na = ev.salirCon.adverso;
-    o.secundaria = na <= 100 + EPS ? `Con más frío y viento desfavorable, ${pctArriba(na)}.` : `Con más frío y viento desfavorable, tendrás que cargar al menos un ${pctFalta(falta(a, m))} más.`; // usuario, 11-dic: «ni saliendo con el 100 %» repetía el veredicto; ahora, lo que habría que cargar (con la batería con la que sales)
-    o.hueco = `Te falta ${pctFalta(ev.hueco)}.`;
-
-    // Por qué y dónde falla, con lo que hay al salir
-    const causa = causaFallo(c, m);
-    if (fijo) {
-      // «La vuelta sale con el N % que has indicado.» y, detrás, por qué no llega con eso
-      o.explicacion = causa?.margen
-        ? `${salida} ${soc0 < MARGEN_RUTA ? `Está por debajo del margen del ${pct(MARGEN_RUTA)}.` : `Bajas del ${pct(MARGEN_RUTA)} en el km ${numero(causa.km ?? 0)} de ${numero(t.km)}.`}`
-        : `${salida} Llegas con ${pctAbajo(c.socFin)}, por debajo de tu mínimo (${pct(m)}).`;
-    } else if (soc0 <= 0 && esVuelta) {
-      o.explicacion = "Esta vuelta cuenta con que cargues en el destino: la ida no llega con la batería que sale.";
-    } else if (causa?.margen) {
-      const que = esVuelta ? "que queda de la ida" : "con el que sales";
-      o.explicacion = soc0 < MARGEN_RUTA
-        ? `Ya sales con ${pctAbajo(soc0)}, por debajo del margen del ${pct(MARGEN_RUTA)}.`
-        : `Con el ${pctAbajo(soc0)} ${que} bajas del ${pct(MARGEN_RUTA)} en el km ${numero(causa.km ?? 0)} de ${numero(t.km)}.`;
-    } else if (causa) {
-      o.explicacion = `Llegas con ${pctAbajo(c.socFin)}, por debajo de tu mínimo (${pct(m)}).`;
-    }
-  }
-
-  // Palancas (el veredicto no es «sin carga»)
-  const p = ev.palancas;
-  if (p) {
-    const de = (x, esc) => ({ socMin: x[`socMin${esc}`], socFin: x[`socFin${esc}`] });
-    if (soc0 < 99.95) {
-      o.palancas.push(frasePalanca(fijo ? `Con ${CAMPO_SALGO_VUELTA} al 100${NB}%,` : `Saliendo con el 100${NB}%`, de(p.salirCon100, "Central"), de(p.salirCon100, "Adverso"), m));
-    }
-    if (p.masDespacio) {
-      o.palancas.push(frasePalanca(`Yendo un ${numero(p.masDespacio.pct)}${NB}% más despacio en autovía y carretera,`, de(p.masDespacio, "Central"), de(p.masDespacio, "Adverso"), m));
-    }
-  }
-  return o;
-}
-
-// ------------------------------------------------------------------------------------------------ tabla de detalle
-
-/** Tabla de detalle: { columnas: ["Ida", "Vuelta"], filas: [{ etiqueta, celdas: [{ texto, alerta }] }] } */
-export function tablaDetalle(trayectos, { minimo = 0 } = {}) {
-  const columnas = trayectos.map((t) => NOMBRE_TRAYECTO[t.id]);
-  const fila = (etiqueta, f) => ({ etiqueta, celdas: trayectos.map((t) => {
-    const r = f(t.evaluacion.central, t.evaluacion.adverso, t);
-    return typeof r === "string" ? { texto: r, alerta: false } : r;
-  }) });
-  const llegada = (r) => (llegaEscenario(r, minimo) ? { texto: pctAbajo(r.socFin), alerta: false } : { texto: "no llega", alerta: true });
-  return {
-    columnas,
-    filas: [
-      fila("Distancia · desnivel", (c, a, t) => `${km(t.km)} · sube ${metros(c.subidaM)}, baja ${metros(c.bajadaM)}`),
-      fila("Tiempo · velocidad media", (c) => `${duracionRango(c)} · ${numero(c.velMedia)}${NB}km/h`),
-      fila("Temperatura", (c) => rangoTemperatura(c)),
-      fila("Consumo (previsto · con más frío y viento desfavorable)", (c, a) => `${kwh(c.kwh100)} · ${kwh(a.kwh100)}${NB}kWh/100${NB}km`),
-      fila("Energía (previsto · con más frío y viento desfavorable)", (c, a) => `${kwh(c.kwh)} · ${kwh(a.kwh)}${NB}kWh`),
-      fila("Batería al llegar (previsto · con más frío y viento desfavorable)", (c, a) => {
-        const x = llegada(c);
-        const y = llegada(a);
-        return { texto: `${x.texto} · ${y.texto}`, alerta: x.alerta || y.alerta };
-      }),
-    ],
-  };
-}
-
-/** Definición del veredicto, bajo la tabla: dos líneas, con las cifras del escenario adverso sacadas del contrato. */
-export function definicionVeredicto() {
-  const menos = numero(Math.abs(ADVERSO.dT));
-  const viento = numero(ADVERSO.dVientoKmh);
-  return [
-    `Más frío y viento desfavorable: ${menos}${NB}°C menos y ${viento}${NB}km/h más de viento de cara.`,
-    "Sin carga: llegas incluso así · Recomendada: solo con el tiempo previsto · Necesaria: no llegas.",
-  ];
-}
-
-/** Texto alternativo del gráfico: las cifras que dibuja. */
-export function descripcionGrafico(trayectos, { minimo = 0 } = {}) {
-  const partes = trayectos.map((t) => {
-    const { central: c, adverso: a } = t.evaluacion;
-    const nombre = NOMBRE_TRAYECTO[t.id];
-    const sale = `sale con ${pctAbajo(c.socNodo[0])}`;
-    const causa = causaFallo(c, minimo);
-    if (!causa) {
-      const adv = llegaEscenario(a, minimo) ? `${pctAbajo(a.socFin)} ${MAS_FRIO}` : `no llega ${MAS_FRIO}`;
-      return `${nombre}: ${sale}, llega a ${t.a.nombre} con ${pctAbajo(c.socFin)} (${adv})`;
-    }
-    if (!causa.margen) return `${nombre}: ${sale}, llega a ${t.a.nombre} con ${pctAbajo(c.socFin)} y no llega: queda por debajo de tu mínimo (${pct(minimo)})`;
-    return `${nombre}: ${sale} y no llega: la batería baja del ${pct(MARGEN_RUTA)}${causa.km !== null ? ` en el km ${numero(causa.km)} de ${numero(t.km)}` : ""}`;
-  });
-  return `Batería a lo largo del viaje. ${partes.join(". ")}.`;
-}
-
 // ------------------------------------------------------------------------------------------------ plan de carga (parte 2)
 
 /** Forma de pago → rótulo (el selector «Cómo pagas»). Las claves son las de `precios` en datos/cargadores.json. */
@@ -425,28 +233,15 @@ export const PAGOS_TEXTO = {
 };
 export const nombrePago = (pago) => PAGOS_TEXTO[pago] ?? String(pago);
 
-/** «Paradas» del plan (usuario, 11-dic): el texto de cada nivel de NIVELES_PARADAS (contrato.js) y la ayuda del selector. */
-export const PARADAS_TEXTO = { rapido: "Las justas para ir más rápido", equilibrado: "Equilibrado", minimas: "Las menos posibles" };
-export const AYUDA_PARADAS = "La app siempre muestra el tiempo real; esto solo decide qué plan prefiere cuando uno tiene menos paradas y otro es algo más rápido.";
-
-export const NOTA_PLAN = "Calculado con el tiempo previsto.";
 export const MENSAJE_SIN_PLAN = "Con los cargadores rápidos conocidos no se puede hacer este trayecto.";
 export const MENSAJE_SIN_CARGADORES = "No hay cargadores rápidos en esta ruta.";
-/** Detrás del motivo, cuando el usuario ha subido la potencia mínima del cargador. */
-export const MENSAJE_BAJAR_POTENCIA = "Prueba con una potencia mínima del cargador más baja.";
-/** Detrás del motivo «tomas»: ningún sitio de la ruta tiene los cargadores mínimos pedidos. */
-export const MENSAJE_BAJAR_TOMAS = "Prueba con menos.";
-/** Detrás de los motivos «pago» e «imposible», cuando el usuario pide 2 o más cargadores en el sitio (el remedio puede ser pedir menos). */
-export const MENSAJE_MENOS_CARGADORES = "Prueba con menos cargadores en el sitio.";
-/** Detrás del motivo «potencia_tomas»: solo aflojando las dos cosas a la vez hay sitios. */
-export const MENSAJE_BAJAR_AMBOS = "Prueba con menos cargadores en el sitio o con una potencia mínima más baja.";
 /** Bajo «Calculado con el tiempo previsto.», cuando el plan usa estaciones del censo oficial (sin revisar). */
 export const NOTA_CENSO = "Cargadores sin revisar: datos oficiales (DGT/MITECO) y precio aproximado; compruébalo en la app del operador.";
 /** Cuando no se ha podido cargar el censo: el plan solo usa la lista revisada. */
 export const AVISO_SIN_CENSO = "No se ha podido cargar el censo oficial de cargadores: el plan usa solo la lista revisada (de momento, Bilbao-Madrid).";
 export const SIN_REVISAR = "sin revisar";
 /** Con «Pago directo»: los precios son siempre aproximados (≈). */
-export const NOTA_DIRECTO = "Pago directo: precio aproximado (el de la tarjeta Toyota Go de cada operador; en Zunder y Tesla, el de su app; en Eranovum, el suyo según la potencia); compruébalo en el cargador.";
+export const NOTA_DIRECTO = "Pago directo: precio aproximado (el de cada operador; en Zunder y Tesla, el de su app; en Eranovum, el suyo según la potencia); compruébalo en el cargador.";
 export const PREFIJO_DESTINO = "Carga en el destino, antes de volver: ";
 export const MENSAJE_SIN_CARGADORES_DESTINO = `No hay cargadores rápidos a menos de ${RADIO_CARGA_DESTINO_KM} km del destino.`;
 export const MENSAJE_SIN_IDA = "La vuelta sale de donde acaba la ida: sin plan para la ida, no se puede planificar la vuelta.";
@@ -485,8 +280,6 @@ export const euros = (x) => `${numero(x, 2)}${NB}€`;
 const aprox = (texto) => `≈${NB}${texto}`;
 /** ¿Es una estación del censo oficial, sin revisar? */
 export const sinRevisar = (cargador) => cargador?.sinRevisar === true;
-/** ¿Alguna parada del plan es del censo? (entonces la nota del censo) */
-export const usaCenso = (plan) => (plan?.paradas ?? []).some((p) => sinRevisar(p?.cargador));
 /** ¿El precio de la parada es aproximado? Con pago directo siempre (`precioAprox` del plan); si no, solo el de una estación del censo. */
 const precioAproximado = (p) => p?.precioAprox ?? sinRevisar(p?.cargador);
 
@@ -543,8 +336,53 @@ export function textoAlternativa(a) {
   const d = desvio(a.desvioKm) || "sin desvío";
   const dudoso = sinRevisar(a.cargador);
   const partes = [equipoCargador(a.cargador), a.enDestino ? "en el destino" : `km ${numero(a.km)}`, d, precioKwh(a.precio, { franja: a.precioFranja, rango: a.precioRango, aproximado: precioAproximado(a) })].filter(Boolean);
+  // sin alternativa que deje el resto igual: el viaje se recoloca alrededor de este cargador; se dice qué cambia
+  if (a.replanifica) {
+    const x = a.replanifica;
+    const otras = x.cambian.map((c) => c.nombre.split(",")[0]);
+    if (otras.length) partes.push(`cambia también ${otras.join(" y ")}`);
+    if (x.paradas !== x.antes) partes.push(`${numeroParadas(x.paradas)} en vez de ${x.antes}`);
+    const m = Math.round(x.difMinutos);
+    partes.push(m > 0 ? `llegas ${m}${NB}min más tarde` : m < 0 ? `llegas ${-m}${NB}min antes` : "llegas a la misma hora");
+  }
+  // obliga a cargar por encima del 80 % en otra parada (o en esta): se dice dónde y hasta cuánto
+  if (a.cargaMas) partes.push(`obliga a cargar hasta el ${Math.round(a.cargaMas.pct)}${NB}% en ${a.cargaMas.cargador.nombre.split(",")[0]}`);
   if (dudoso) partes.push(SIN_REVISAR);
   return `${a.cargador.nombre} (${operador(a.cargador)}) · ${partes.join(" · ")}`;
+}
+
+/** Lo que se dice bajo una parada sin plan B (§ «Plan B» del contrato): el aviso, con el estilo de los avisos. */
+export const TEXTO_PLAN_B_NINGUNO = "Si este falla, no hay otro cargador al alcance: conviene llegar con más batería.";
+/** Cuando sí hay otro al alcance pero lo quitan los requisitos del viaje: sin el consejo de llegar con más batería. */
+export const TEXTO_PLAN_B_SIN_REQUISITOS = "Si este falla, no hay otro cargador al alcance con lo que has pedido";
+
+/** Un requisito del viaje (nombre de `planBFiltros`), tal como se nombra en la frase del plan B. */
+function requisitoPlanB(f, efectivo) {
+  switch (f) {
+    case "potencia": return efectivo?.potenciaMin ? `potencia mínima de ${numero(efectivo.potenciaMin)}${NB}kW` : "la potencia mínima";
+    case "tomas": return efectivo?.tomasMin ? `al menos ${numero(efectivo.tomasMin)} cargadores en el sitio` : "los cargadores mínimos en el sitio";
+    case "redes": return "las redes elegidas";
+    default: return "«Solo con mis tarjetas»";
+  }
+}
+
+/**
+ * La línea de «plan B» de una parada: «Si este falla: Fontellas, IONITY Tudela Sur (IONITY) · a 4 km · llegas con el 18 %» (por detrás: «4 km atrás»; a menos de 1 km de verdad: «a menos de 1 km»).
+ * La distancia es el `alcanceKm` del plan B (km de ruta hasta él + su desvío de ida); sin él, los km de ruta (`distanciaKm`).
+ * `planB` = el campo de la `Parada`: un objeto, `null` (ninguno al alcance → { texto: TEXTO_PLAN_B_NINGUNO, aviso: true }) o `undefined` (la carga en el destino, o sin cálculo → null: no se dice nada).
+ * `planBFiltros` (opcional, de la `Parada`) con `planB` null: los requisitos del viaje que quitan el cargador que serviría; entonces el texto dice «no hay otro cargador al alcance con lo que has pedido» (con el requisito entre paréntesis
+ * si es uno) y no aconseja llegar con más batería. `efectivo` = los ajustes efectivos (para las cifras del requisito).
+ */
+export function textoPlanB(planB, { filtros = null, efectivo = null } = {}) {
+  if (planB === undefined) return null;
+  if (planB === null) {
+    if (filtros?.length) return { texto: `${TEXTO_PLAN_B_SIN_REQUISITOS}${filtros.length === 1 ? ` (${requisitoPlanB(filtros[0], efectivo)})` : ""}.`, aviso: true };
+    return { texto: TEXTO_PLAN_B_NINGUNO, aviso: true };
+  }
+  const alcance = Number.isFinite(planB.alcanceKm) ? planB.alcanceKm : Math.abs(planB.distanciaKm);
+  const d = Math.round(alcance);
+  const donde = alcance < 1 ? "a menos de 1" + NB + "km" : planB.distanciaKm < 0 ? `${km(d)} atrás` : `a ${km(d)}`;
+  return { texto: `Si este falla: ${planB.cargador.nombre} (${operador(planB.cargador)}) · ${donde} · llegas con el ${pctQueda(planB.llegaPct)}`, aviso: false };
 }
 
 // ------------------------------------------------------------------------------------------------ avisos de los usuarios (mailto, sin servidor)
@@ -643,34 +481,457 @@ export function correoPropuesta() {
   ].join("\n"));
 }
 
-/** Por qué un trayecto no tiene plan (`plan.sinPlan`), en una frase. `pago` = forma de pago elegida; `potenciaMin` = kW mínimos pedidos (50 por defecto); `tomasMin` = cargadores mínimos en el sitio pedidos (1 por defecto: sin pedirlos no se dice nada de ellos). */
-export function mensajeSinPlan(plan, { pago, id = "ida", potenciaMin = 50, tomasMin = 1 } = {}) {
-  const subida = potenciaMin > 50; // con la potencia mínima subida, el remedio puede ser bajarla
-  const pocas = tomasMin > 1; // con 2 o más cargadores en el sitio, el remedio puede ser pedir menos
-  switch (plan.sinPlan) {
-    case "sin_cargadores": return MENSAJE_SIN_CARGADORES;
-    case "potencia": return `No hay cargadores de al menos ${numero(potenciaMin)}${NB}kW en esta ruta. ${MENSAJE_BAJAR_POTENCIA}`;
-    case "tomas": return `No hay sitios con al menos ${numero(tomasMin)} cargadores en esta ruta. ${MENSAJE_BAJAR_TOMAS}`;
-    case "potencia_tomas": return `No hay sitios con al menos ${numero(tomasMin)} cargadores y de al menos ${numero(potenciaMin)}${NB}kW en esta ruta. ${MENSAJE_BAJAR_AMBOS}`;
-    case "pago": return `Con «${nombrePago(pago)}» no hay ningún cargador rápido en esta ruta.${subida ? ` ${MENSAJE_BAJAR_POTENCIA}` : ""}${pocas ? ` ${MENSAJE_MENOS_CARGADORES}` : ""}`;
-    case "ida": return MENSAJE_SIN_IDA;
-    default:
-      // La vuelta empieza con una carga en el destino si puede; si no hay ningún cargador cerca del destino, se dice
-      return [MENSAJE_SIN_PLAN, plan.sinCargaDestino ? MENSAJE_SIN_CARGADORES_DESTINO : null, subida ? MENSAJE_BAJAR_POTENCIA : null, pocas ? MENSAJE_MENOS_CARGADORES : null].filter(Boolean).join(" ");
-  }
+// ================================================================================================ Plan 02: el resultado por trayecto
+// Las funciones de esta sección leen un `Resultado` (docs/CONTRATO.md § Plan 02) y los ajustes efectivos (`ajustesEfectivos`); no calculan nada, solo redondean y componen frases.
+// Redondeo, como siempre: lo que queda, hacia abajo; lo que se carga, hacia arriba. Ningún texto de un `Resultado` imprime un % de batería de un trayecto sin plan (puede ser negativo)
+// ni uno por encima de 100 (`tope100`).
+
+const tope100 = (x) => Math.min(100, x);
+const pctQueda = (x) => pctAbajo(tope100(x));
+
+export const TEXTO_CAMBIAR = "Cambiar";
+export const TEXTO_AUTOMATICA = "Automática";
+export const TEXTO_PARADA_MANUAL = "Elegida por ti";
+export const TEXTO_REINTENTAR = "Reintentar";
+export const TEXTO_VER_EXIGENTE = "Ver plan con tiempo exigente";
+
+/** «5 °C menos y 10 km/h más de viento de cara»: el tiempo exigente (`ADVERSO`). */
+export const textoExigente = () => `${numero(Math.abs(ADVERSO.dT))}${NB}°C menos y ${numero(ADVERSO.dVientoKmh)}${NB}km/h más de viento de cara`;
+
+/** «Calculado con el tiempo previsto.» o con el exigente. */
+export const notaEscenario = (escenario) => (escenario === "exigente" ? `Calculado con el tiempo exigente (${textoExigente()}).` : "Calculado con el tiempo previsto.");
+
+/** Bajo las tarjetas, con alguna parada: qué incluye el viaje y por qué los parciales no suman el total al minuto. */
+export const NOTA_TOTAL = "El viaje incluye conducir, cargar, los desvíos a los cargadores y 10 min por parada (aparcar, enchufar, pagar). Las cifras se redondean al leerlas, por eso los parciales pueden no sumar el total al minuto.";
+
+const plural = (n, uno, varios) => `${n} ${n === 1 ? uno : varios}`;
+const numeroParadas = (n) => plural(n, "parada", "paradas");
+
+// ------------------------------------------------------------------------------------------------ el bloque «Carga» del viaje: redes, prioridad, tarjetas (Plan 02, decisiones 10-14)
+
+export const TEXTO_TODAS_LAS_REDES = "Todas las redes";
+/** Los dos modos de la prioridad del plan, con la ayuda de cada uno. */
+export const TEXTO_PRIORIDAD = {
+  tiempo: { etiqueta: "Menos tiempo", ayuda: "El plan que llega antes (a ±5 min, el de menos paradas); cada parada cuenta 10 min." },
+  paradas: { etiqueta: "Menos paradas", ayuda: "El menor número de paradas y, entre esos, el más rápido." },
+};
+/** Los dos modos de uso de las tarjetas (solo se ofrecen con alguna tarjeta), con la ayuda de cada uno y la forma corta del resumen. */
+export const TEXTO_MODO_TARJETAS = {
+  flexible: { etiqueta: "Con flexibilidad", corto: "con flexibilidad", ayuda: "Usa tus tarjetas cuando cuadran bien; si no, otros cargadores que cumplen lo pedido." },
+  solo: { etiqueta: "Solo con mis tarjetas", corto: "solo mis tarjetas", ayuda: "Solo cargadores donde vale alguna de tus tarjetas; si así no hay plan, te lo diremos." },
+};
+export const textoPrioridad = (p) => TEXTO_PRIORIDAD[p]?.etiqueta ?? String(p);
+
+/** Las redes del viaje: «Todas las redes» (lista vacía), «Solo Iberdrola», «Solo Iberdrola y Repsol», «Solo Iberdrola, Repsol y Endesa» y, con más, «Solo Iberdrola, Repsol, Endesa y 2 más». */
+export function textoRedes(nombres = []) {
+  const n = nombres.length;
+  if (!n) return TEXTO_TODAS_LAS_REDES;
+  if (n <= 3) return `Solo ${n === 1 ? nombres[0] : `${nombres.slice(0, -1).join(", ")} y ${nombres.at(-1)}`}`;
+  return `Solo ${nombres.slice(0, 3).join(", ")} y ${n - 3} más`;
 }
 
 /**
- * Textos del plan de un trayecto: { mensaje, vacio, paradas: [{ nombre, operador, detalle, texto }], totales }.
- *  · sin plan → `mensaje` (y nada más);
- *  · sin paradas → `vacio` («Sin paradas: llegas con 34 %.»);
- *  · si no, las paradas y los totales.
+ * La línea de lo que se carga, bajo el viaje plegado: «Todas las redes · 150 kW o más · 2+ cargadores · menos tiempo» (y «solo mis tarjetas» si así se ha pedido).
+ * `redes` = las redes efectivas del viaje (vacía = todas); `hayTarjetas` = el usuario tiene alguna tarjeta.
  */
-export function textosPlan(plan, { pago, id = "ida", kmTotal, potenciaMin, tomasMin } = {}) {
-  const o = { mensaje: null, vacio: null, paradas: [], totales: null };
-  if (plan.sinPlan) { o.mensaje = mensajeSinPlan(plan, { pago, id, potenciaMin, tomasMin }); return o; }
-  if (!plan.paradas.length) { o.vacio = `Sin paradas: llegas con ${pctAbajo(plan.llegadaPct)}.`; return o; }
-  o.paradas = plan.paradas.map((p) => textoParada(p, kmTotal ?? plan.kmTotal, { salidaMs: plan.salidaMs }));
-  o.totales = textoTotales(plan);
+export function resumenCarga({ redes = [], potenciaMin, tomasMin, prioridad, modoTarjetas, hayTarjetas = false }) {
+  const partes = [textoRedes(redes), textoPotenciaMin(potenciaMin), tomasMin > 1 ? `${numero(tomasMin)}+ cargadores` : "cualquier número de cargadores", textoPrioridad(prioridad).toLowerCase()];
+  if (hayTarjetas && modoTarjetas === "solo") partes.push(TEXTO_MODO_TARJETAS.solo.corto);
+  return partes.join(" · ");
+}
+
+/**
+ * Cómo se paga una parada, solo con alguna tarjeta (sin tarjetas no hay texto: queda el precio de siempre): «con Electromaps · 0,49 €/kWh» o «sin tu tarjeta · pago directo ≈ 0,65 €/kWh»,
+ * a partir de `Parada.pago` = { tarjeta, nombre, precioKwh, aprox }. null si no procede o no hay `pago`.
+ */
+export function textoPagoParada(p, { hayTarjetas = false } = {}) {
+  const pago = p?.pago;
+  if (!hayTarjetas || !pago) return null;
+  const precio = Number.isFinite(pago.precioKwh) ? eurosKwh(pago.precioKwh) : null;
+  // una tarjeta que vale pero no publica precio: el precio que sale es el del operador (pago directo, aproximado), no el de la tarjeta
+  if (pago.tarjeta && pago.precioDeTarjeta === false) return `con ${pago.nombre ?? "tu tarjeta"} · sin precio de tarjeta: pago directo${precio ? ` ${aprox(precio)}` : ""}`;
+  if (pago.tarjeta) {
+    const cifra = precio ? (pago.aprox ? aprox(precio) : precio) : null;
+    return `con ${pago.nombre ?? "tu tarjeta"}${cifra ? ` · ${cifra}` : ""}`;
+  }
+  return `sin tu tarjeta · pago directo${precio ? ` ${pago.aprox ? aprox(precio) : precio}` : ""}`;
+}
+
+/** La forma de pago de una parada para el correo del cargador: «con Electromaps» o la clave de siempre (pago directo). */
+export const pagoParaCorreo = (p) => (p?.pago?.tarjeta && p.pago.precioDeTarjeta !== false ? `con ${p.pago.nombre ?? "una tarjeta"}` : "directo");
+
+/** Dónde vale una tarjeta del catálogo, para «Mis tarjetas»: «Vale en: todas las redes salvo Tesla, Galp» o «Vale en: Iberdrola, bp pulse». */
+export function textoValeEn(t) {
+  const excluye = Array.isArray(t?.excluye) ? t.excluye : [];
+  if (t?.redes === "todas") return `Vale en: todas las redes${excluye.length ? ` salvo ${excluye.join(", ")}` : ""}`;
+  const redes = (Array.isArray(t?.redes) ? t.redes : []).filter((n) => !excluye.includes(n));
+  return redes.length ? `Vale en: ${redes.join(", ")}` : "Vale en: ninguna red";
+}
+
+/**
+ * El precio de una tarjeta del catálogo, para «Mis tarjetas»: «Precio: no publicado» si no tiene ninguno; si no, el rango de todos sus precios («Precio: 0,43–0,55 €/kWh según la potencia y la hora»),
+ * con «≈» delante si alguno es aproximado (un «desde» o uno que no es el de la potencia de la estación). Un solo precio: «Precio: 0,55 €/kWh».
+ */
+export function textoPrecioTarjeta(t) {
+  const p = t?.precios ?? {};
+  const salidas = []; // { min, max, aprox }
+  let potencia = false;
+  let horas = false;
+  const entrada = (e, aproxPor) => {
+    const tramos = e !== null && typeof e === "object" && Array.isArray(e.tramos) ? e.tramos : null;
+    if (tramos) { potencia = true; for (const x of tramos) entrada(x.precio, (x.aprox ?? e.aprox ?? aproxPor) === true); return; }
+    const max = precioMaximo(e);
+    if (max === null) return;
+    const r = rangoPrecio(e);
+    if (r) horas = true;
+    salidas.push({ min: r ? r.min : max, max, aprox: aproxPor === true });
+  };
+  entrada(p.porDefecto ?? null, p.aprox === true);
+  for (const v of Object.values(p.porRed ?? {})) entrada(v, p.aprox === true);
+  if (!salidas.length) return "Precio: no publicado";
+  const min = Math.min(...salidas.map((x) => x.min));
+  const max = Math.max(...salidas.map((x) => x.max));
+  const cifra = max > min ? `${numero(min, 2)}–${numero(max, 2)}${NB}€/kWh` : eurosKwh(max);
+  const segun = potencia || horas ? ` según ${potencia && horas ? "la potencia y la hora" : potencia ? "la potencia" : "la hora"}` : "";
+  const texto = `${cifra}${segun}`;
+  return `Precio: ${salidas.some((x) => x.aprox) ? aprox(texto) : texto}`;
+}
+
+/** «2 paradas con tu tarjeta · 1 sin ella» (con `Resultado.resumenTarjetas` = { conTarjeta, sinTarjeta, ahorroEuros }); con un ahorro que redondea a 1 € o más, «· ahorras ≈ 6 €». null sin resumen. */
+export function textoResumenTarjetas(rt) {
+  if (!rt || !Number.isFinite(rt.conTarjeta) || !Number.isFinite(rt.sinTarjeta)) return null;
+  const con = rt.conTarjeta === 0 ? "Ninguna parada con tu tarjeta" : `${numeroParadas(rt.conTarjeta)} con tu tarjeta`;
+  const partes = [con];
+  if (rt.sinTarjeta > 0) partes.push(`${numero(rt.sinTarjeta)} sin ella`);
+  if (Number.isFinite(rt.ahorroEuros) && Math.round(rt.ahorroEuros) >= 1) partes.push(`ahorras ≈${NB}${numero(Math.round(rt.ahorroEuros))}${NB}€`);
+  return partes.join(" · ");
+}
+
+/**
+ * La línea de la otra prioridad, bajo el resumen de un trayecto con paradas: «Con menos paradas: 2 paradas en vez de 3, llegas 12 min más tarde» + botón «Ver» que pasa a esa prioridad,
+ * o «Es a la vez el más rápido y el de menos paradas» (`otraPrioridad` null). Los minutos: `difMinutos` (positivo = la otra llega más tarde). Sin el campo `otraPrioridad`
+ * en el `Resultado` (o fuera de «con paradas»), null. El botón lleva el parche de `soloEsteViaje` que da el motor (`otraPrioridad.ajustes`).
+ * → { texto, boton: { texto, ajustes: { prioridad } } | null } | null
+ */
+export function textoOtraPrioridad(r) {
+  if (r?.estado !== "con_paradas" || !("otraPrioridad" in r)) return null;
+  const o = r.otraPrioridad;
+  if (!o) return { texto: "Es a la vez el más rápido y el de menos paradas", boton: null };
+  const n = r.paradas.length;
+  const paradas = o.paradas === n ? "las mismas paradas" : `${numeroParadas(o.paradas)} en vez de ${n}`;
+  // `difMinutos` = minutos de la otra − los de este plan (positivo: la otra llega más tarde); sin él, la diferencia de los totales
+  const dif = Number.isFinite(o.difMinutos) ? o.difMinutos : Number.isFinite(o.minutosTotal) && Number.isFinite(r.tiempos?.totalMin) ? o.minutosTotal - r.tiempos.totalMin : null;
+  const m = dif === null ? null : Math.round(dif);
+  const llegas = m === null ? "" : m === 0 ? ", llegas a la misma hora" : `, llegas ${duracion(Math.abs(m) / 60)} ${m > 0 ? "más tarde" : "antes"}`;
+  return { texto: `Con ${textoPrioridad(o.prioridad).toLowerCase()}: ${paradas}${llegas}`, boton: { texto: TEXTO_VER, ajustes: o.ajustes ?? { prioridad: o.prioridad } } };
+}
+export const TEXTO_VER = "Ver";
+
+// ------------------------------------------------------------------------------------------------ la tarjeta de un trayecto
+
+function textoCoste(c) {
+  return c.aproximado ? `≈${NB}${numero(Math.round(c.euros))}${NB}€` : euros(c.euros);
+}
+
+/** «Llegas a Burgos a las 09:27 con 16 %» (con día y mes si es otro día). null si no hay llegada (sin plan). */
+function textoLlegadaResultado(r) {
+  const ms = r.tiempos?.llegadaMs;
+  if (!Number.isFinite(ms)) return null;
+  return `Llegas a ${r.a.nombre} a las ${horaConDia(ms, r.salidaMs)} con ${pctQueda(r.bateria.finalPct)}`;
+}
+
+/** Una línea de «sin plan»: la causa en castellano. `km` del fallo solo si el motor lo justifica (diagnostico.km). */
+function causaSinPlan(r, efectivo) {
+  const d = r.diagnostico ?? {};
+  const esVuelta = r.id === "vuelta";
+  switch (d.causa) {
+    case "bajo_margen_al_salir":
+      return `${esVuelta ? "La vuelta sale" : "Sales"} con ${pctQueda(d.socSalidaPct ?? r.bateria.salidaPct)}, por debajo de tu margen del ${pct(d.margen ?? r.margen)}.`;
+    case "datos":
+      return "No se ha podido cargar el censo oficial de cargadores y, con la lista revisada sola, este trayecto no tiene plan.";
+    case "filtro_sin_cargadores": {
+      const potencia = numero(efectivo?.potenciaMin ?? 50);
+      const tomas = numero(efectivo?.tomasMin ?? 2);
+      // `detalle` junta los filtros que se quedaron sin cargadores («potencia_tomas», «redes_tarjetas»…)
+      const filtros = String(d.detalle ?? "").split("_").filter(Boolean);
+      const solo = (...quien) => filtros.length === quien.length && quien.every((f) => filtros.includes(f));
+      // con redes elegidas Y «solo con mis tarjetas», el cargador que falta es la combinación: el texto lo dice para que no culpe a lo que no estorba
+      const conRedes = (efectivo?.redes?.length ?? 0) > 0;
+      const soloTarjetas = efectivo?.modoTarjetas === "solo" && (efectivo?.tarjetas?.length ?? 0) > 0;
+      if (solo("redes")) return `En las redes que has elegido no hay ningún cargador rápido${soloTarjetas ? " de tus tarjetas" : ""} en esta ruta.`;
+      if (solo("tarjetas")) return `Con «Solo con mis tarjetas» no hay ningún cargador rápido de tus tarjetas ${conRedes ? "en las redes que has elegido" : "en esta ruta"}.`;
+      if (solo("potencia")) return `No hay cargadores de al menos ${potencia}${NB}kW en esta ruta.`;
+      if (solo("tomas")) return `No hay sitios con al menos ${tomas} cargadores en esta ruta.`;
+      if (solo("potencia", "tomas")) return `No hay sitios con al menos ${tomas} cargadores y de al menos ${potencia}${NB}kW en esta ruta.`;
+      const exigencias = { redes: "de las redes elegidas", potencia: `de al menos ${potencia}${NB}kW`, tomas: `en un sitio con al menos ${tomas} cargadores`, tarjetas: "de tus tarjetas" };
+      const lista = ["redes", "potencia", "tomas", "tarjetas"].filter((f) => filtros.includes(f)).map((f) => exigencias[f]);
+      return lista.length
+        ? `No hay ningún cargador rápido en esta ruta que sea ${lista.length === 1 ? lista[0] : `${lista.slice(0, -1).join(", ")} y ${lista.at(-1)}`}.`
+        : "Con lo que has elegido no hay ningún cargador rápido en esta ruta.";
+    }
+    case "sin_itinerario":
+      switch (d.detalle) {
+        case "ruta_sin_cargadores": return MENSAJE_SIN_CARGADORES;
+        case "destino_sin_cargadores": return MENSAJE_SIN_CARGADORES_DESTINO;
+        case "ida_sin_plan": return MENSAJE_SIN_IDA;
+        case "ida_no_alcanza": return "La ida no puede llegar con la batería que necesita la vuelta para cargar en el destino.";
+        default: // no_encadenan: el km solo si el motor lo da (último cargador alcanzable desde la salida)
+          // el último cargador alcanzable es el destino mismo (p. ej. «Llegar con al menos» = 100 %): no falta un siguiente cargador, lo que no se cumple es la llegada
+          if (Number.isFinite(d.km) && Number.isFinite(r.km) && d.km >= r.km - 1 && !Number.isFinite(d.kmSiguiente)) {
+            return `Con estos ajustes no se puede llegar al destino con el ${pct(r.llegadaMinPct ?? efectivo?.minimo ?? 0)} que pides.`;
+          }
+          return Number.isFinite(d.km)
+            ? `Con estos ajustes, pasado el km ${numero(d.km)} no se llega al siguiente cargador${Number.isFinite(d.kmSiguiente) ? ` (km ${numero(d.kmSiguiente)})` : ""}.`
+            : "Con estos ajustes los cargadores no se encadenan para hacer este trayecto.";
+      }
+    default: return MENSAJE_SIN_PLAN;
+  }
+}
+
+/** «Probar con todos los cargadores (2 paradas · 6 h 36 min)»: lo que dice un botón de «sin plan» (la etiqueta es la del contrato; la cifra, el resumen ya probado). */
+export function textoSugerencia(s) {
+  const x = s.resumen;
+  const cifra = x ? (x.paradas === 0 ? `sin parar · llegas con ${pctQueda(x.finalPct)}` : `${numeroParadas(x.paradas)} · ${duracion(x.totalMin / 60)}`) : null;
+  return cifra ? `${s.etiqueta} (${cifra})` : s.etiqueta;
+}
+
+/**
+ * Los textos de la tarjeta de un trayecto, a partir de su `Resultado` y de los ajustes efectivos. `opciones.tramos` (la ruta del trayecto, de `obtenido`) añade el reparto por tipo de vía.
+ * → { titulo, etiqueta, resumen, notaEscenario, salida, paradas: [{ …textoParada, id, manual, etiquetaManual }], llegada,
+ *     justo: { aviso, boton: { texto, ajustes } } | null,
+ *     sinPlan: { mensaje, botones: [{ texto, ajustes }], reintentar } | null,
+ *     falloDatos: { mensaje, boton: { texto } } | null, aviso: string[], desglose: { meteorologia, porQue },
+ *     // añadidos (Fase 3): estado, carga, distanciaTiempo, reparto, fuente, secundaria, parcial: { mensaje, boton } | null,
+ *     // añadidos (Plan 03): tarjetas (resumen «2 paradas con tu tarjeta · 1 sin ella», solo con tarjetas), otraPrioridad (`textoOtraPrioridad`); cada parada lleva `pago` (`textoPagoParada`) y `planB` (`textoPlanB`: { texto, aviso } | null) }
+ *     `opciones.tarjetas`: cuántas tarjetas tiene el usuario (por defecto, las de `efectivo.tarjetas`); sin ninguna, ningún texto de tarjetas.
+ */
+export function textosResultado(r, efectivo = {}, { tramos, tarjetas } = {}) {
+  const hayTarjetas = (tarjetas ?? efectivo?.tarjetas?.length ?? 0) > 0;
+  const exigente = r.escenario === "exigente";
+  const n = r.paradas.length;
+  const sufijo = exigente ? " (tiempo exigente)" : "";
+  const o = {
+    titulo: tituloTrayecto(r),
+    etiqueta: "",
+    resumen: null,
+    notaEscenario: notaEscenario(r.escenario),
+    salida: `Sales a las ${hora(r.salidaMs)} con el ${pctQueda(r.bateria.salidaPct)}`,
+    paradas: [],
+    llegada: null,
+    justo: null,
+    sinPlan: null,
+    falloDatos: null,
+    aviso: r.avisos ?? [],
+    desglose: textosDesglose(r.desglose),
+    estado: r.estado,
+    carga: r.carga,
+    distanciaTiempo: `${km(r.km)} · conduciendo ≈ ${duracionRango({ tCondH: r.tiempos.conducirMin / 60, tCondLentoH: r.tiempos.conducirLentoMin / 60 })}`,
+    reparto: tramos ? repartoVia(tramos) : "",
+    fuente: fuenteTiempo({ meteoFuente: r.meteo.fuente, meteoManual: r.meteo.manual }),
+    secundaria: null,
+    parcial: r.parcial ? { mensaje: AVISO_SIN_CENSO, boton: { texto: TEXTO_REINTENTAR } } : null,
+    tarjetas: hayTarjetas && r.estado === "con_paradas" ? textoResumenTarjetas(r.resumenTarjetas) : null,
+    otraPrioridad: textoOtraPrioridad(r),
+  };
+  switch (r.estado) {
+    case "sin_parar":
+    case "justo":
+      o.etiqueta = "Llegas sin parar";
+      o.resumen = `Llegas sin parar, con ${pctQueda(r.bateria.finalPct)}`;
+      o.llegada = textoLlegadaResultado(r);
+      if (r.estado === "justo") {
+        o.secundaria = "Con tiempo exigente te quedarías corto.";
+        o.justo = { aviso: o.secundaria, boton: { texto: TEXTO_VER_EXIGENTE, ajustes: { exigente: true } } };
+      } else if (!exigente) {
+        o.secundaria = `Con tiempo exigente llegarías con ${pctQueda(r.sinParar.exigente.finalPct)}.`;
+      }
+      break;
+    case "con_paradas": {
+      o.etiqueta = `${r.carga === "recomendada" ? "Carga recomendada" : "Carga necesaria"} · ${numeroParadas(n)}${sufijo}`;
+      o.resumen = `Viaje ${duracion(r.tiempos.totalMin / 60)} (cargando ${duracion(r.tiempos.cargarMin / 60)}) · ${textoCoste(r.coste)} · llegas hacia las ${horaConDia(r.tiempos.llegadaMs, r.salidaMs)} con ${pctQueda(r.bateria.finalPct)}`;
+      o.paradas = r.paradas.map((p) => ({
+        ...textoParada(p, r.km, { salidaMs: r.salidaMs }), id: p.id, manual: p.manual === true, etiquetaManual: p.manual ? TEXTO_PARADA_MANUAL : null, pago: textoPagoParada(p, { hayTarjetas }), planB: textoPlanB(p.planB, { filtros: p.planBFiltros, efectivo }),
+      }));
+      o.llegada = textoLlegadaResultado(r);
+      break;
+    }
+    case "sin_plan": {
+      o.etiqueta = "Sin plan";
+      const d = r.diagnostico ?? {};
+      o.sinPlan = {
+        mensaje: causaSinPlan(r, efectivo),
+        botones: (d.sugerencias ?? []).slice(0, 2).map((s) => ({ texto: textoSugerencia(s), ajustes: s.ajustes })),
+        reintentar: d.causa === "datos",
+      };
+      break;
+    }
+    default: // fallo_datos
+      o.etiqueta = "No se pudieron cargar los cargadores";
+      o.falloDatos = {
+        mensaje: "No se han podido cargar los datos de los cargadores, y este trayecto necesita cargar. Comprueba la conexión y vuelve a intentarlo.",
+        boton: { texto: TEXTO_REINTENTAR },
+      };
+  }
   return o;
+}
+
+/**
+ * Las notas que salen UNA sola vez bajo las tarjetas (no repetidas por trayecto): censo parcial, qué incluye el viaje, precios aproximados, cargadores sin revisar, precio variable y la carga propia
+ * del destino («Salgo de vuelta con»). `evaluacion` = lo que devuelve `evaluarViaje`. Sin paradas, casi todas se omiten.
+ */
+export function notasDelResultado(evaluacion) {
+  const paradas = evaluacion.trayectos.flatMap((t) => t.paradas ?? []);
+  const notas = [];
+  if (evaluacion.parcial) notas.push(AVISO_SIN_CENSO);
+  if (paradas.length) notas.push(NOTA_TOTAL);
+  if (paradas.some((p) => sinRevisar(p.cargador))) notas.push(NOTA_CENSO);
+  if (paradas.some((p) => !p.pago?.tarjeta || p.pago.precioDeTarjeta === false)) notas.push(NOTA_DIRECTO);
+  const variable = notaPrecioVariable(paradas);
+  if (variable) notas.push(variable);
+  const fijo = evaluacion.ajustes?.socVuelta;
+  if (evaluacion.trayectos.length > 1 && typeof fijo === "number" && Number.isFinite(fijo)) notas.push(NOTA_CARGA_PROPIA);
+  return notas;
+}
+
+// ------------------------------------------------------------------------------------------------ tabla, definición y texto alternativo del gráfico
+
+const simActiva = (r) => r.sim[r.escenario === "exigente" ? "exigente" : "previsto"];
+
+/** «17 % (con tiempo exigente, 10 %)» / «16 % (con tiempo exigente, no llega)» / «10 %» (con plan) / «sin plan». Nunca un % negativo ni «no llega» en rojo si hay plan. */
+function bateriaAlLlegar(r) {
+  switch (r.estado) {
+    case "con_paradas": return { texto: pctQueda(r.bateria.finalPct), alerta: false };
+    case "sin_parar":
+    case "justo": {
+      const ex = r.sinParar.exigente;
+      const detalle = r.escenario === "exigente" ? "" : ` (con tiempo exigente, ${ex.llega ? pctQueda(ex.finalPct) : "no llega"})`;
+      return { texto: `${pctQueda(r.bateria.finalPct)}${detalle}`, alerta: false };
+    }
+    case "sin_plan": return { texto: "sin plan", alerta: true };
+    default: return { texto: "sin datos de cargadores", alerta: true };
+  }
+}
+
+/** Tabla de detalle: { columnas: ["Ida", "Vuelta"], filas: [{ etiqueta, celdas: [{ texto, alerta }] }] }, una columna por `Resultado`. */
+export function tablaDetalle(resultados) {
+  const columnas = resultados.map((r) => NOMBRE_TRAYECTO[r.id]);
+  const fila = (etiqueta, f) => ({ etiqueta, celdas: resultados.map((r) => { const x = f(r, simActiva(r)); return typeof x === "string" ? { texto: x, alerta: false } : x; }) });
+  const conPlan = (r) => r.estado === "con_paradas";
+  return {
+    columnas,
+    filas: [
+      fila("Distancia · desnivel", (r, c) => `${km(r.km)} · sube ${metros(c.subidaM)}, baja ${metros(c.bajadaM)}`),
+      fila("Conducción · velocidad media", (r, c) => `${duracionRango(c)} · ${numero(c.velMedia)}${NB}km/h`),
+      fila("Temperatura", (r, c) => rangoTemperatura(c)),
+      fila("Consumo (previsto · tiempo exigente)", (r) => `${kwh(r.sim.previsto.kwh100)} · ${kwh(r.sim.exigente.kwh100)}${NB}kWh/100${NB}km`),
+      fila("Paradas · tiempo cargando", (r) => (conPlan(r) ? `${numeroParadas(r.paradas.length)} · cargando ${duracion(r.tiempos.cargarMin / 60)}` : r.estado === "sin_plan" || r.estado === "fallo_datos" ? "sin plan" : "Sin paradas")),
+      fila("Energía cargada · coste", (r) => (conPlan(r) ? `${kwh(r.energia.cargadaKwh)}${NB}kWh · ${textoCoste(r.coste)}` : "–")),
+      fila("Viaje total · llegada", (r) => (Number.isFinite(r.tiempos.llegadaMs) ? `${duracion(r.tiempos.totalMin / 60)} · ${horaConDia(r.tiempos.llegadaMs, r.salidaMs)}` : "–")),
+      fila("Batería al llegar", (r) => bateriaAlLlegar(r)),
+    ],
+  };
+}
+
+/** Definición de los estados, bajo la tabla, con «tiempo exigente» y el margen elegido (`efectivo` = ajustes efectivos). */
+export function definicionVeredicto(efectivo = {}) {
+  const margen = efectivo.margen ?? MARGEN_DEFECTO;
+  const minimo = efectivo.minimo > margen ? ` Al llegar, al menos ${pct(efectivo.minimo)}.` : "";
+  return [
+    `Tiempo exigente: ${textoExigente()}, también sobre un tiempo fijado a mano.`,
+    `Margen de seguridad: la batería no baja del ${pct(margen)} en ningún punto del trayecto.${minimo}`,
+    "Llegas sin parar: no hace falta cargar, ni con el tiempo exigente · Llegas justo: solo llegas sin parar con el tiempo previsto · Carga necesaria: no llegas sin cargar.",
+  ];
+}
+
+/** Texto alternativo del gráfico: las cifras que dibuja. */
+export function descripcionGrafico(resultados, efectivo = {}) {
+  const partes = resultados.map((r) => {
+    const nombre = NOMBRE_TRAYECTO[r.id];
+    const sale = `sale con ${pctQueda(r.bateria.salidaPct)}`;
+    const margen = pct(r.margen);
+    switch (r.estado) {
+      case "con_paradas": {
+        const lista = r.paradas.map((p) => p.cargador.nombre).join(", ");
+        return `${nombre}: ${sale}, carga en ${numeroParadas(r.paradas.length)} (${lista}) y llega a ${r.a.nombre} con ${pctQueda(r.bateria.finalPct)}, sin bajar del margen del ${margen}`;
+      }
+      case "sin_parar":
+      case "justo": {
+        const ex = r.sinParar.exigente;
+        const adv = r.escenario === "exigente" ? "" : ` (con tiempo exigente, ${ex.llega ? pctQueda(ex.finalPct) : "no llega"})`;
+        return `${nombre}: ${sale} y llega a ${r.a.nombre} sin parar con ${pctQueda(r.bateria.finalPct)}${adv}`;
+      }
+      case "sin_plan":
+        return `${nombre}: ${sale}; sin cargar, la batería baja del margen del ${margen}, y no hay plan de paradas`;
+      default:
+        return `${nombre}: ${sale}; no se pudieron cargar los cargadores`;
+    }
+  });
+  const escenario = (efectivo.exigente ?? resultados.some((r) => r.escenario === "exigente")) ? " Con el tiempo exigente." : "";
+  return `Batería a lo largo del viaje.${escenario} ${partes.join(". ")}.`;
+}
+
+// ------------------------------------------------------------------------------------------------ resumen del formulario plegado
+
+const DIAS_SEMANA = ["dom", "lun", "mar", "mié", "jue", "vie", "sáb"];
+/** «jue 17»: día de la semana y día del mes, en hora de Madrid. */
+export function diaCorto(ms) {
+  const p = partesMadrid(ms);
+  return `${DIAS_SEMANA[new Date(Date.UTC(p.anio, p.mes - 1, p.dia)).getUTCDay()]} ${p.dia}`;
+}
+
+/**
+ * La línea del formulario plegado: «Bilbao → Catedral de Barcelona · jue 17 · solo ida». Solo lo que el formulario esconde: «pasando por …» y los ocupantes solo si se usan;
+ * con ida y vuelta, el día de la vuelta («· vuelta vie 18»). La batería y la hora ya están en la franja.
+ */
+export function resumenFormulario({ origen, destino, por = [], idaYVuelta, salidaMs, vueltaMs, ocupantes = 0 }) {
+  const partes = [`${origen} → ${destino}`, diaCorto(salidaMs), idaYVuelta ? `ida y vuelta${Number.isFinite(vueltaMs) ? ` (vuelta ${diaCorto(vueltaMs)})` : ""}` : "solo ida"];
+  const t = textoPor(por.map((nombre) => ({ nombre })));
+  if (t) partes.push(t);
+  if (ocupantes > 0) partes.push(`${plural(ocupantes, "ocupante", "ocupantes")} además del conductor`);
+  return partes.join(" · ");
+}
+
+// ------------------------------------------------------------------------------------------------ «Solo este viaje» y paradas elegidas a mano
+
+const textoPotenciaMin = (kw) => `${numero(kw)}${NB}kW o más`;
+const textoTomasMin = (n) => (n === 1 ? "1 o más cargadores" : `${numero(n)} o más cargadores`);
+
+/**
+ * Lo que cambia «solo este viaje» (el `soloEsteViaje` de los ajustes), para la franja: «Todas las redes · margen 10 %». El tiempo exigente y las paradas a mano no entran
+ * (el interruptor y las tarjetas ya los dicen). `redes`: las redes efectivas del viaje (la lista vacía = todas), para decir la red si la cambia. "" si no hay nada.
+ */
+export function textoSoloEsteViaje(solo = {}, { redes = null } = {}) {
+  const partes = [];
+  if ((solo.redesAnadidas !== undefined || solo.redesQuitadas !== undefined) && redes !== null) partes.push(textoRedes(redes));
+  if (solo.potenciaMin !== undefined) partes.push(textoPotenciaMin(solo.potenciaMin));
+  if (solo.tomasMin !== undefined) partes.push(textoTomasMin(solo.tomasMin));
+  if (solo.prioridad !== undefined) partes.push(textoPrioridad(solo.prioridad).toLowerCase());
+  if (solo.modoTarjetas !== undefined) partes.push(TEXTO_MODO_TARJETAS[solo.modoTarjetas]?.corto ?? solo.modoTarjetas);
+  if (solo.margen !== undefined) partes.push(`margen ${pct(solo.margen)}`);
+  if (solo.minimo !== undefined) partes.push(`llegar con al menos ${pct(solo.minimo)}`);
+  if (solo.velocidadRelativa !== undefined) partes.push(`velocidad ${pct(solo.velocidadRelativa)}`);
+  if (solo.velocidadMaxima !== undefined) partes.push(solo.velocidadMaxima === null ? "sin velocidad máxima" : `máximo ${numeroCorto(solo.velocidadMaxima)}${NB}km/h`);
+  return partes.join(" · ");
+}
+
+/** Rótulos de las opciones de las preferencias de carga (los selectores de la configuración general y los atajos de la franja). */
+export const textoPotenciaOpcion = (kw) => (kw === 50 ? `${numero(kw)}${NB}kW (todos)` : textoPotenciaMin(kw));
+export const textoTomasOpcion = (n) => (n === 1 ? "1 o más (todos)" : `${numero(n)} o más`);
+
+/**
+ * Una parada elegida a mano que el motor ha descartado (`Resultado.fijadas.descartadas[i]` = { id, nombre, motivo, sustituidaPor? }), dicha una sola vez.
+ * `nombres` = { id → nombre } de las paradas del plan, para decir cuál se conserva si chocan.
+ */
+export function textoParadaDescartada(d, nombres = {}) {
+  const nombre = d.nombre ? `«${d.nombre}»` : "elegida";
+  switch (d.motivo) {
+    case "filtro": return `La parada ${nombre} que elegiste ya no cumple tus filtros de cargadores: se propone otra.`;
+    case "inalcanzable": return `La parada ${nombre} que elegiste ya no se alcanza con estos ajustes: se propone otra.`;
+    case "innecesaria": return `La parada ${nombre} que elegiste ya no hace falta: llegas sin parar.`;
+    case "choque": {
+      const otra = nombres[d.sustituidaPor];
+      return `La parada ${nombre} no cabe con otra que elegiste${otra ? ` (se conserva «${otra}»)` : ""}: se propone otra.`;
+    }
+    default: return `La parada ${nombre} que elegiste ya no sirve: se propone otra.`;
+  }
 }

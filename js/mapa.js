@@ -121,7 +121,8 @@ const rutas = new WeakMap(); // mapa → capas dibujadas (polilínea y marcadore
  * Dibuja la ruta (lista de [lat, lon], como `puntos` de obtenerTrayecto) y encuadra el mapa en ella.
  * Sustituye la ruta anterior de ese mapa. `mapa` es lo que devuelve crearMapa (o un L.Map).
  * `marcadores`: [{ lat, lon, texto, titulo?, clase? }] que se dibujan encima (p. ej. A, 1, 2, B, y P1, P2… con clase "parada" para
- * las paradas de carga). Sin `clase`: un dígito es "intermedio" y lo demás, "extremo".
+ * las paradas de carga de la ida y V1, V2… con clase "parada-vuelta" para las de la vuelta: se distinguen en el mapa). Sin `clase`: un dígito es "intermedio" y lo demás, "extremo".
+ * Al tocar una marca sale un globo con «P1 Nombre del cargador». El encuadre incluye la ruta y todas las marcas.
  * Con menos de 2 puntos solo borra la ruta anterior. Devuelve la polilínea o null.
  */
 export function mostrarRuta(mapa, puntos, { color = "#1B7A45", marcadores = [] } = {}) {
@@ -142,6 +143,9 @@ export function mostrarRuta(mapa, puntos, { color = "#1B7A45", marcadores = [] }
     return marca;
   });
   rutas.set(m, [linea, ...marcas]);
-  m.fitBounds(linea.getBounds(), { padding: [24, 24] });
+  // el encuadre abarca la ruta y TODAS las marcas (una parada de la vuelta o del destino puede caer fuera de la línea de la ida)
+  const limites = linea.getBounds();
+  marcas.forEach((marca) => limites.extend(marca.getLatLng()));
+  m.fitBounds(limites, { padding: [24, 24] });
   return linea;
 }

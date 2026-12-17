@@ -220,11 +220,26 @@ const vacio = (x) => x === null || x === undefined || !Number.isFinite(x);
 
 // --------------------------------------------------------------------------- objeto meteo
 
-/** Base común: punto más cercano al km, avisos de una sola vez. */
+/**
+ * Base común: punto más cercano al km, avisos de una sola vez.
+ * Plan 02: la meteo guardada es INMUTABLE de cara al cálculo nuevo. `avisosBase` son los que trae al nacer (en normales, «Más de 15 días…») y nunca crece;
+ * `sesion()` abre una consulta con sus propios avisos (`avisosBase` + lo que emite ESTA sesión: «hora fuera de la previsión», «datos vacíos»), así que dos
+ * evaluaciones no se contagian. `en` y `avisos` (que sí crece) se mantienen para la meteo a mano de las pruebas (`motor.js`) y para las pruebas de `meteo.js`; el cálculo nuevo solo usa `sesion()` y `avisosBase`.
+ */
 function crearMeteo({ fuente, orientativo, puntos, avisos, valorEn, extra = {} }) {
   const emitidos = new Set(avisos);
+  const base = Object.freeze([...avisos]);
+  const buscar = (kmMitad) => {
+    let mejor = 0;
+    let dist = Infinity;
+    for (let i = 0; i < puntos.length; i++) {
+      const d = Math.abs(puntos[i].km - kmMitad);
+      if (d < dist) { dist = d; mejor = i; }
+    }
+    return puntos[mejor].ubic;
+  };
   const meteo = {
-    fuente, orientativo, avisos, puntos, ...extra,
+    fuente, orientativo, avisos, avisosBase: base, puntos, ...extra,
     /** Aviso que se añade una sola vez por objeto. */
     avisar(clave, texto) {
       if (emitidos.has(clave)) return;
@@ -232,13 +247,14 @@ function crearMeteo({ fuente, orientativo, puntos, avisos, valorEn, extra = {} }
       avisos.push(texto);
     },
     en(kmMitad, instanteMs) {
-      let mejor = 0;
-      let dist = Infinity;
-      for (let i = 0; i < puntos.length; i++) {
-        const d = Math.abs(puntos[i].km - kmMitad);
-        if (d < dist) { dist = d; mejor = i; }
-      }
-      return valorEn(puntos[mejor].ubic, redondeaHora(instanteMs), meteo);
+      return valorEn(buscar(kmMitad), redondeaHora(instanteMs), meteo);
+    },
+    /** Una consulta con avisos propios: { en(kmMitad, instanteMs), avisos } (`avisos` se lee al terminar de simular). */
+    sesion() {
+      const lista = [...base];
+      const hechos = new Set(base);
+      const aqui = { avisar(clave, texto) { if (hechos.has(clave)) return; hechos.add(clave); lista.push(texto); } };
+      return { en: (kmMitad, instanteMs) => valorEn(buscar(kmMitad), redondeaHora(instanteMs), aqui), avisos: lista };
     },
   };
   return meteo;
@@ -423,5 +439,6 @@ export function meteoManual({ T, v = 0, d = 0, p = 0 } = {}) {
     if (typeof x !== "number" || !Number.isFinite(x)) throw errorMeteo(`Meteo manual: falta un valor numérico para «${nombre}».`);
   }
   const w = Object.freeze({ T, v, d, p });
-  return { fuente: "manual", orientativo: false, avisos: [], en: () => w };
+  const en = () => w;
+  return { fuente: "manual", orientativo: false, avisos: [], avisosBase: Object.freeze([]), en, sesion: () => ({ en, avisos: [] }) };
 }

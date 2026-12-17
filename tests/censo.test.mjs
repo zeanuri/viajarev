@@ -10,16 +10,16 @@ import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
 import { parametros, tramosSinteticos, meteoFija, masa } from "../js/motor.js";
-import { evaluarTrayecto } from "../js/veredicto.js";
-import { PAGOS, PAGO_DEFECTO, MIN_POR_PARADA, MARGEN_EMPATE_MIN, TOPE_CARGA } from "../js/contrato.js";
+import { simularEscenarios } from "../js/veredicto.js";
+import { PAGOS, MIN_POR_PARADA, MARGEN_EMPATE_MIN, TOPE_CARGA } from "../js/contrato.js";
 import { leerGuardado } from "../js/formulario.js";
-import { leerArgumentos, pagoDeArgumentos, imprimirPlan } from "../cli/calcular.mjs";
+import { leerArgumentos } from "../cli/calcular.mjs";
 import { planificar, alternativas, distanciaKm, precioDe, tarifaDe } from "../js/carga.js";
 import { precioMaximo } from "../js/precios.js";
-import { planificarViaje, cargarDatosCarga } from "../js/calculo.js";
+import { cargarDatosCarga } from "../js/calculo.js";
 import { indexarOperadores, casarOperador, preciosDeOperador, cargadoresDeCenso, normalizar, PREFIJO_ID_CENSO } from "../js/censo.js";
 import { leerDatex, agruparEstaciones, procesarCenso, nombreCorto, comprobarDescarga, URL_DGT } from "../tools/censo.mjs";
-import { textoParada, textoTotales, textoAlternativa, textosPlan, usaCenso, NB, NOTA_CENSO, NOTA_PLAN, NOTA_DIRECTO, AVISO_SIN_CENSO, MENSAJE_SIN_CARGADORES,
+import { textoParada, textoTotales, textoAlternativa, NB, NOTA_CENSO, NOTA_DIRECTO, AVISO_SIN_CENSO,
   PAGOS_TEXTO, nombrePago, correoCargador, correoPropuesta, CORREO_DESARROLLO, TEXTO_INFORMAR, TEXTO_PROPONER, FRASE_PRIVACIDAD_AVISOS } from "../js/vista.js";
 
 const aqui = dirname(fileURLToPath(import.meta.url));
@@ -307,8 +307,8 @@ const KM_GRADO = 111.195;
 const meteo = meteoFija({ T: 8, v: 0, d: 0, p: 0 });
 const SAL = Date.UTC(2026, 11, 1, 8);
 const ruta = (km) => tramosSinteticos(km, { v: 100 }).map((t) => ({ ...t, lat: 40 + (t.km0 + t.L / 2000) / KM_GRADO, lon: -3 }));
-const evalTrayecto = (tramos, soc0) => evaluarTrayecto({ tramos, P, crucero: 100, meteo, salidaMs: SAL, soc0, masaKg: masa(P), minimo: 0 });
-const KWH_KM = evalTrayecto(ruta(100), 100).adverso.kwh / 100;
+const evalTrayecto = (tramos, soc0) => simularEscenarios({ tramos, P, velocidad: { crucero: 100 }, meteo, salidaMs: SAL, soc0, masaKg: masa(P) });
+const KWH_KM = evalTrayecto(ruta(100), 100).previsto.kwh / 100;
 const kmPara = (pct) => (pct / 100) * P.bateria_util / KWH_KM;
 const sinPrecios = { toyota_go: null, toyota_active: null, toyota_activeplus: null, zunder_app: null, tesla_app: null };
 const estacion = (id, km, { potencia = 350, precio = 0.6, censo = false, operador = "Prueba" } = {}) => ({
@@ -317,7 +317,7 @@ const estacion = (id, km, { potencia = 350, precio = 0.6, censo = false, operado
 });
 const caso = (cargadores, { gasto = 100, soc0 = 70 } = {}) => {
   const tramos = ruta(kmPara(gasto));
-  return { tramos, adverso: evalTrayecto(tramos, soc0).adverso, soc0, cargadores, curva: CURVA, pago: "toyota_go", minimo: 0, P };
+  return { tramos, escenario: evalTrayecto(tramos, soc0).previsto, soc0, cargadores, curva: CURVA, pago: "toyota_go", minimo: 0, P };
 };
 
 test("criterio: gana el plan de menor tiempo total, no el de menos paradas (1 parada lenta de 50 kW frente a 2 rápidas)", () => {
@@ -373,11 +373,11 @@ test("textos: «sin revisar» al final, «≈» en el precio de la parada, en la
   assert.match(sn(parada.texto), /^Cargador censo \(Repsol\) · 350 kW · 4 cargadores · km \d+ de 100 · .* · ≈ \d+,\d\d € · sin revisar$/);
   assert.match(sn(parada.detalle), /≈ \d+,\d\d € · sin revisar$/);
   assert.match(sn(textoTotales(plan)), /^1 parada · viaje .* \(cargando .*\) · ≈ \d+,\d\d € · llegada hacia las \d\d:\d\d$/);
-  assert.ok(usaCenso(plan));
+  assert.ok(plan.paradas.every((p) => p.cargador.sinRevisar === true), "la parada es del censo");
   // una lista revisada: sin «≈» ni «sin revisar»
   const rev = planificar(caso([estacion("rev", km)]));
   assert.ok(!/≈|sin revisar/.test(textoParada(rev.paradas[0], 100).texto + textoTotales(rev)));
-  assert.ok(!usaCenso(rev));
+  assert.ok(rev.paradas.every((p) => p.cargador.sinRevisar !== true), "la parada es de la lista revisada");
   // alternativa
   const alt = { id: "x", cargador: { nombre: "Navarrete", operador: "TotalEnergies", potenciaKw: 110, tomasCc: 3, sinRevisar: true }, km: 128, desvioKm: 2.6, precio: 0.65 };
   assert.equal(sn(textoAlternativa(alt)), "Navarrete (TotalEnergies) · 110 kW · 3 cargadores · km 128 · desvío 3 km · ≈ 0,65 €/kWh · sin revisar");
@@ -386,9 +386,7 @@ test("textos: «sin revisar» al final, «≈» en el precio de la parada, en la
   const mixto = { paradas: [{ cargador: { sinRevisar: false } }, { cargador: { sinRevisar: true } }], minutosTotal: 60, minutosCargar: 20, euros: 10 };
   assert.equal(sn(textoTotales(mixto)), "2 paradas · viaje 1 h (cargando 20 min) · ≈ 10,00 €");
   // las frases fijas
-  assert.equal(NOTA_PLAN, "Calculado con el tiempo previsto.");
   assert.equal(NOTA_CENSO, "Cargadores sin revisar: datos oficiales (DGT/MITECO) y precio aproximado; compruébalo en la app del operador.");
-  assert.equal(MENSAJE_SIN_CARGADORES, "No hay cargadores rápidos en esta ruta.");
 });
 
 test("sin censo.json funciona como antes: lista revisada sola, con el aviso en una frase", async () => {
@@ -406,22 +404,13 @@ test("sin censo.json funciona como antes: lista revisada sola, con el aviso en u
   // con el censo, todo bien: sin aviso
   const ok = await cargarDatosCarga(async (r) => leer(r));
   assert.ok(ok.censo.length > 4000 && ok.sinCenso === undefined);
-  // y el plan es el mismo que con la lista revisada sola
-  const km = kmPara(100);
-  const tramos = ruta(km);
-  const viaje = { entrada: { minimo: 0 }, trayectos: [{ id: "ida", de: { nombre: "A", lat: 40, lon: -3 }, a: { nombre: "B", lat: 40 + km / KM_GRADO, lon: -3 }, salidaMs: 0, km, tramos, evaluacion: evalTrayecto(tramos, 70) }] };
-  const lista = [estacion("rev", kmPara(50))];
-  const a = planificarViaje(viaje, { cargadores: lista, curva: CURVA, P });
-  const b = planificarViaje(viaje, { cargadores: lista, curva: CURVA, P, censo: [], sinCenso: true });
-  assert.deepEqual(b.ida, a.ida);
-  assert.equal(a.sinCenso, undefined);
-  assert.equal(b.sinCenso, true);
   assert.match(AVISO_SIN_CENSO, /solo la lista revisada/);
   // con censo, sus estaciones compiten y el plan las marca
-  const con = planificarViaje(viaje, { cargadores: [estacion("lejos", kmPara(95))], curva: CURVA, P, censo: [estacion("censo-x", kmPara(50), { censo: true })] });
-  assert.deepEqual(con.ida.paradas.map((p) => p.id), ["censo-x"]);
-  assert.ok(usaCenso(con.ida));
-  assert.ok(textosPlan(con.ida, { pago: "toyota_go", id: "ida", kmTotal: km }).paradas[0].detalle.endsWith("sin revisar"));
+  const km = kmPara(100);
+  const con = planificar(caso([estacion("lejos", kmPara(95)), estacion("censo-x", kmPara(50), { censo: true })], { gasto: 100 }));
+  assert.deepEqual(con.paradas.map((p) => p.id), ["censo-x"]);
+  assert.ok(con.paradas.every((p) => p.cargador.sinRevisar === true));
+  assert.ok(textoParada(con.paradas[0], km).detalle.endsWith("sin revisar"));
 });
 
 // ------------------------------------------------------------------------------------------------ los datos generados
@@ -521,20 +510,13 @@ test("pago directo: el precio va siempre con «≈» en paradas, alternativas y 
   assert.equal(planificar({ ...caso([tesla]), pago: "toyota_go" }).sinPlan, "pago", "con la tarjeta Toyota, Tesla no vale");
 });
 
-test("el selector «Cómo pagas» ofrece el pago directo el primero y la tarjeta Toyota Go sigue por defecto", () => {
+test("el pago directo es la primera forma de pago de los datos; «Cómo pagas» ya no existe en la página ni en la línea de órdenes (Plan 03)", () => {
   assert.equal(PAGOS[0], "directo");
-  assert.equal(PAGO_DEFECTO, "toyota_go");
   assert.equal(PAGOS_TEXTO.directo, "Pago directo en el cargador");
   assert.equal(nombrePago("directo"), "Pago directo en el cargador");
   const app = readFileSync(join(raiz, "js", "app.js"), "utf8");
-  assert.match(app, /PAGOS\.map\(\(p\) => h\("option", \{ value: p \}, PAGOS_TEXTO\[p\]\)\)/, "las opciones salen de PAGOS, en su orden");
-  assert.match(app, /selectPago\.value = PAGO_DEFECTO/);
-  // un formulario guardado con «directo» se restaura; con una clave que no existe, se descarta
-  const g = (pago) => leerGuardado({ v: 1, valores: { pago } }, { campos: ["pago"], minFecha: "2026-01-01" }).valores.pago;
-  assert.equal(g("directo"), "directo");
-  assert.equal(g("efectivo"), undefined);
-  // y la línea de órdenes la acepta
-  assert.equal(pagoDeArgumentos(leerArgumentos(["--planificar", "--pago", "directo"])), "directo");
+  assert.ok(!/selectPago/.test(app));
+  assert.throws(() => leerArgumentos(["--planificar", "--pago", "directo"]), /--pago ya no existe/);
 });
 
 // ------------------------------------------------------------------------------------------------ cuéntanos cómo funciona (mailto)
@@ -592,19 +574,6 @@ test("«Proponer un cargador que falta» (pie) y la frase de privacidad; las par
   assert.equal(FRASE_PRIVACIDAD_AVISOS, "Lo que cuentas se envía por tu correo; solo lleva los datos del cargador, el modelo de tu coche con su potencia máxima de carga y lo que escribas.");
   const app = readFileSync(join(raiz, "js", "app.js"), "utf8");
   assert.equal(TEXTO_INFORMAR, "Contar cómo funciona este cargador");
-  assert.match(app, /enlaceInforme\(estadoPlan\[t\.id\]\.paradas\[i\]\.cargador/);
+  assert.match(app, /enlaceInforme\(real\.cargador, real\.precio, real\.precioAprox, real\.precioFranja, real\.precioRango\)/);
   assert.match(app, /enlaceInforme\(a\.cargador, a\.precio, a\.precioAprox, a\.precioFranja, a\.precioRango\)/);
-});
-
-test("CLI: con --pago directo el plan imprime la nota del precio aproximado (como la página); con otra forma de pago, no", () => {
-  const salida = (pago) => {
-    const lineas = [];
-    const previo = console.log;
-    console.log = (...x) => lineas.push(x.join(" "));
-    try { imprimirPlan({ trayectos: [] }, { pago }); } finally { console.log = previo; }
-    return lineas.join("\n");
-  };
-  assert.ok(salida("directo").includes(NOTA_DIRECTO));
-  assert.ok(salida("directo").includes(NOTA_PLAN));
-  assert.ok(!salida("toyota_go").includes(NOTA_DIRECTO));
 });

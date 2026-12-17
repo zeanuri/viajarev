@@ -11,7 +11,7 @@ npm; corre en Node ≥ 24 (línea de órdenes y pruebas, `node --test`) y en el 
 | `js/contrato.js`                | constantes compartidas (no se edita salvo el principal)      | T1    |
 | `datos/vehiculo.json`           | parámetros del coche                                        | T2-T3 |
 | `js/motor.js`                   | física, `simular`, `cruceSoc`, `masa`, `velocidadTramo`, `velocidadRelativa` | T2-T3 |
-| `js/veredicto.js`               | escenarios, veredicto, hueco y palancas                     | T2-T3 |
+| `js/veredicto.js`               | escenarios (previsto y exigente), `falta` y `llega`          | T2-T3 |
 | `js/desglose.js`                | «¿por qué gasta más que la referencia?»: el consumo central de un trayecto repartido en términos (llama a `simular` 6 veces más; la física no cambia) | desglose |
 | `js/ruta.js`                    | Valhalla, límites, altitud, tramos, caché de ruta           | T4    |
 | `js/meteo.js`                   | previsión, normales, meteo manual, hora de Madrid           | T5    |
@@ -19,6 +19,7 @@ npm; corre en Node ≥ 24 (línea de órdenes y pruebas, `node --test`) y en el 
 | `js/coche.js` | la ficha «Mi coche»: lectura, validación, `aplicarCoche`, `escalarCurva` | Mi coche |
 | `js/coches.js` · `tools/matriculaciones.mjs` · `datos/vehiculos_es.json` · `datos/vehiculos_es_informe.txt` · `datos/coches_propios.json` · `tools/coches.mjs` · `datos/coches.json` · `datos/coches_informe.txt` | elección de coche de la ficha: listado cerrado de eléctricos matriculados en España desde 2020 con al menos 250 km WLTP (DGT), nombres propios, cruce con Open EV Data | Mi coche |
 | `js/carga.js` · `datos/cargadores.json` · `datos/curva_carga.json` | plan de paradas de carga (parte 2) y sus datos | parte 2 |
+| `datos/tarjetas.json` · `tests/tarjetas.test.mjs` · `tests/tarjetas_motor.test.mjs` | catálogo de tarjetas y apps de carga (Plan 03): redes donde valen (`redes`, `excluye`), precios por red, por potencia y por hora, y su fuente y fecha (§ «Tarjetas de carga») | Plan 03 |
 | `js/precios.js` · `datos/festivos.json` | precios por hora (forma, validación, precio en un instante) y festivos nacionales | parte 2 |
 | `js/censo.js` · `tools/censo.mjs` · `datos/censo.json` · `datos/operadores.json` · `datos/censo_informe.txt` | censo oficial de puntos de recarga de toda España (parte 2) | parte 2 |
 | `index.html` · `js/app.js` · `js/grafico.js` · `css/app.css` | la página                       | T7    |
@@ -27,6 +28,8 @@ npm; corre en Node ≥ 24 (línea de órdenes y pruebas, `node --test`) y en el 
 | `tests/*.test.mjs`              | pruebas de cada módulo, con su dueño                        | todas |
 | `tests/grabadas/`               | respuestas reales grabadas de los servicios (sin red en las pruebas) | T4-T6 |
 | `tests/casos/`                  | casos de paridad congelados desde el Python                 | T2    |
+| `js/ajustes.js` · `tests/casos/plan02/` · `tools/grabar_plan02.mjs` · `tests/plan02_casos.test.mjs` | Plan 02 (§ «Plan 02», al final): ajustes en tres capas, y las grabaciones de aceptación con su servidor falso (sin red) | Plan 02 |
+| `tests/planb.test.mjs` | el plan B de cada parada (§ «Plan B de cada parada»): Barcelona grabada, rectas sintéticas, textos y línea de órdenes | Plan B |
 
 ## Unidades y convenciones
 
@@ -80,11 +83,11 @@ Los cuatro modos de conducción (Ahorro, Normal, Rápido y Personalizado) se sus
 (`relativa`, % del límite de cada tramo; por defecto **100**, de 50 a 150, con decimales) y la **velocidad máxima** (`maxima`, km/h; opcional, vacía = sin tope; de 30 a 200).
 **El 100 % es el límite legal de cada tramo (respetando todas las señales)**: 90 % = un 10 % por debajo; 110 % = un 10 % por encima (y entonces se supera el límite).
 `velocidadRelativa(tr, { relativa = 100, maxima = null })` en `motor.js`:
-- Si `tr.v` existe → `tr.v` (manda sobre el %, la máxima y la palanca; casos de paridad).
+- Si `tr.v` existe → `tr.v` (manda sobre el %, la máxima y `despacioPct`; casos de paridad).
 - Límite efectivo = `tr.vLimite ?? LIMITE_SIN_DATO[tr.clase]` (120 / 90 / 50).
 - **urbana** → `max(15, min(límite efectivo, tr.vEstimada ?? límite efectivo))` (la velocidad típica de la calle con tope en el límite): **el % no la cambia**; si hay máxima, también la limita (`velocidadTramo(tr, maxima)`).
 - **autopista y nacional** → `min(maxima, max(15, límite efectivo × relativa / 100))`: el suelo de 15 km/h va antes de la máxima, y la máxima no se supera aunque el límite lo permita.
-- Palanca «más despacio» (solo la usa el veredicto, ver más abajo): `velocidadElegida(tr, { ..., despacioPct })` multiplica la velocidad por `1 − despacioPct/100` (× 0,9 con 10) en autopista y nacional, sin bajar de 30 km/h (un tramo que ya está en 30 o menos no cambia); la ciudad y `tr.v` no cambian.
+- `despacioPct` (opcional, 0 por defecto): `velocidadElegida(tr, { ..., despacioPct })` multiplica la velocidad por `1 − despacioPct/100` en autopista y nacional, sin bajar de 30 km/h. Lo usaba la palanca «más despacio» del veredicto, retirada en el Plan 02; hoy ninguna pantalla lo activa (`desglose.js` lo fija a 0).
 
 Equivalencias con los modos de antes (probadas en `tests/modos.test.mjs` con una ruta sintética variada y la ruta real grabada de `tests/casos/`): relativa 100 % sin máxima = el «Normal» de antes;
 relativa 100 % con máxima C (C ≤ 120) = el «Personalizado» con crucero C de antes. Ahorro y Rápido no tienen equivalente exacto (eran ± 10 km/h por tramo): se migran a 92 % y 108 %.
@@ -101,8 +104,7 @@ normal → 100 %; ahorro → 92 %; rápido → 108 %; personalizado con crucero 
 Entrada de `calcularViaje`: `velocidadRelativa` (50-150, por defecto 100) y `velocidadMaxima` (30-200, vacía o `null` = sin tope); `entrada` los devuelve así (no lleva `modo` ni `crucero`). **Entrada legado:** si llegan `modo` y/o `crucero`
 y ningún campo nuevo, se convierten con `velocidadDeModoLegado` en vez de fallar; si llega algún campo nuevo, mandan los nuevos y lo legado se ignora.
 
-**Formulario** (`#grupo-velocidad`): campo «Velocidad relativa» (`#velocidad-relativa`, %, valor 100) con tres atajos «90 %», «100 %» y «110 %» (`button.atajo`, `data-velocidad`, `aria-pressed` = el campo vale ese número; `atajoPulsado`, `ATAJOS_VELOCIDAD` de `formulario.js`)
-y campo opcional «Velocidad máxima» (`#velocidad-maxima`, km/h, vacío). La ayuda (`#ayuda-velocidad`) dice: «100 % = al límite de cada tramo, respetando todas las señales; 90 % = un 10 % por debajo; 110 % = un 10 % por encima. En ciudad no cambia: la velocidad habitual de cada calle, sin pasar del límite. La velocidad máxima no se supera aunque el límite lo permita.»
+**Formulario:** campo «Velocidad» (`#velocidad-relativa`, %, valor 100) en la franja, sin botones de atajo; su ayuda (`#ayuda-velocidad`) dice «% del límite de cada vía: 100 = al límite». Con más de 100 sale el aviso `#aviso-velocidad`. Una sugerencia «solo este viaje» de velocidad (`solo.velocidadRelativa`) se ve escrita en el campo; teclear en él la quita. En «Más ajustes» queda el campo opcional «Velocidad máxima» (`#velocidad-maxima`, km/h, vacío; ayuda `#ayuda-velocidad-maxima`).
 Con más de 100 % sale el aviso `#aviso-velocidad` (superas el límite legal; la calculadora solo estima el consumo, no lo recomienda). Los errores salen como en los demás campos numéricos («Velocidad relativa: pon un número entre 50 y 150.», «Velocidad máxima: pon un número entre 30 y 200.»).
 El formulario guardado lleva `valores["velocidad-relativa"]` y `valores["velocidad-maxima"]` (texto; la máxima vacía es `""`) en lugar de `modo` y `crucero`; uno antiguo con `modo` y/o `crucero` se migra al leerlo (`leerGuardado`, con `velocidadDeModoLegado`);
 si trae algún campo nuevo, mandan los nuevos.
@@ -116,7 +118,7 @@ La referencia del 100 % es siempre el **límite legal de cada tramo**. El **rang
 
 Reparto por tipo de vía (28-nov): `repartoVia(tramos)` de `vista.js` suma los metros de cada `clase` y los escribe como
 «312 km de autovía · 41 de carretera · 9 de ciudad» (`autopista` → autovía, `nacional` → carretera, `urbana` → ciudad; km redondeados a entero,
-siempre en ese orden, sin las clases que redondean a 0). Sale en la tarjeta de cada trayecto (`textosTrayecto(t).reparto`) y en la línea de órdenes.
+siempre en ese orden, sin las clases que redondean a 0). Sale en la tarjeta de cada trayecto (`textosResultado(r).reparto`; antes `textosTrayecto`, retirado) y en la línea de órdenes.
 
 ## Meteo
 
@@ -173,37 +175,25 @@ calculando con `tCondH`. Sin `tCondLentoH` (resultados de antes) se muestra una 
 de cara en todo el trayecto). En la pantalla el adverso se llama «con más frío y viento desfavorable».
 
 ```js
-evaluarTrayecto({ tramos, P, velocidad: { relativa, maxima }, meteo, salidaMs, soc0, masaKg, minimo = 0, factorConsumo = 1 })
-→ {
-  central: Resultado, adverso: Resultado,
-  veredicto: "sin_carga" | "recomendada" | "necesaria",
-     // sin_carga: llega el adverso; recomendada: llega solo el central; necesaria: no llega ni el central
-  hueco: number,                 // la falta del central: max(0, minimo − socFin, MARGEN_RUTA − socMin) (0 si llega)
-  salirCon: { central, adverso },// % de salida que cumple las dos condiciones de «llegar» (puede pasar de 100)
-  palancas: {                    // solo si veredicto ≠ sin_carga
-    salirCon100: { socMinCentral, socFinCentral, socMinAdverso, socFinAdverso },   // saliendo al 100 %
-    masDespacio: { pct: 10, socMinCentral, socFinCentral, socMinAdverso, socFinAdverso } // «un 10 % más despacio»: velocidad × 0,9 en cada tramo de autovía y carretera (mínimo 30 km/h)
-                                                             // (urbanos sin cambio); null si ningún tramo cambia (ruta solo urbana, `v` fija o todo a 30 km/h o menos)
-  }
-}
-
-evaluarViaje({ ida, vuelta?, socVuelta? }) // vuelta.soc0 = socFin de la ida en cada escenario (central con central,
-                               // adverso con adverso); devuelve { ida, vuelta } con el mismo formato.
-                               // socVuelta (opcional, % de 0 a 100): «Salgo de vuelta con N %» — la vuelta sale con N en los DOS escenarios (ver más abajo)
+simularEscenarios({ tramos, P, velocidad: { relativa, maxima }, meteo, salidaMs, soc0, soc0Exigente = soc0, masaKg, factorConsumo = 1 })
+→ { previsto: Resultado, exigente: Resultado }     // central y adverso de un trayecto SIN paradas
+falta({ socMin, socFin }, minimo, margen) → number // lo que falta de batería a la salida para «llegar» (0 si llega)
+llega(resultado, minimo, margen) → boolean
 ```
+(La evaluación del viaje entero, con el plan de carga, la hace `evaluarViaje` de `calculo.js`; ver § Plan 02. El veredicto «sin_carga / recomendada / necesaria», el hueco, `salirCon` y las palancas «salir con 100 %» y «un 10 % más despacio» se retiraron en el Plan 02.)
 
 **«Salgo de vuelta con N %» (decisión del usuario, 11-dic-2026).** Campo **opcional** del bloque «Vuelta» (`#soc-vuelta`, % sin valor por defecto) para quien, en el destino, carga por su cuenta (hotel, casa de un familiar). Dos modos:
 - **Vacío** (el de siempre): la vuelta sale con lo que deja la ida (`socFin` de cada escenario en el veredicto; `ida.llegadaPct` en el plan) y, si no hay plan así, el plan propone la carga rápida en el destino (§ Carga en el destino). Con el campo vacío **todo** es idéntico a lo anterior (las pruebas lo comparan con `deepEqual`).
 - **Con un valor N**: la vuelta sale con **N en los dos escenarios** (central y adverso: `socNodo[0] = N`) y en el plan (`soc0` de la vuelta = N, `salidaPct = N`). El plan **no ofrece la carga rápida en el destino** (no se pasa `cargaDestino`: ni candidatos `enDestino` ni `sinCargaDestino`, así que nunca sale «No hay cargadores rápidos a menos de 10 km del destino»); si N no basta para volver, rige el plan normal de la vuelta con paradas en ruta y, si tampoco hay, los mensajes de siempre. La vuelta **no depende de la ida**: se planifica aunque la ida no tenga plan (no sale «sin plan para la ida») y cambiar una parada de la ida no recalcula la vuelta. El 0 es un valor, no «vacío».
 - **No se cuenta** la energía ni el coste de esa carga en el destino (la app no sabe su precio): ni en los totales del plan ni en ninguna cifra.
 - **Entrada** (`normalizarEntrada` de `calculo.js`): `socVuelta` (`undefined`, `null` o `""` → `null`); con valor, los límites de «Batería al salir» (número de 0 a 100; «Salgo de vuelta con: pon un número entre 0 y 100.») y solo con ida y vuelta (con «Solo ida» un valor es un error; la página no lo envía y oculta el campo con el bloque). `viaje.entrada.socVuelta` es el número o `null`, y es de donde lo lee `planificarViaje`.
-- **Textos** (`vista.js`; los comparten la página y la línea de órdenes): `textosTrayecto(t, { minimo, socVuelta })`. Con valor, la tarjeta de la **vuelta** dice «La vuelta sale con el N % que has indicado.» (`textoSalidaIndicada`, en `explicacion`, sustituye a «… que queda de la ida» y a «Esta vuelta cuenta con que cargues en el destino») y añade `nota` = «La energía y el coste de esa carga en el destino no se cuentan: la app no conoce su precio.» (`NOTA_CARGA_PROPIA`; **una sola vez**, en la tarjeta de la vuelta, para que salga aunque no haya panel de plan); lo que hay que subir es el campo: «Sal de X con al menos N % (súbelo en «Salgo de vuelta con»)» y «Con «Salgo de vuelta con» al 100 %, …». El aviso de `calculo.js` de una vuelta que sale antes de que acabe la ida acaba en «La vuelta se calcula igualmente con el N % que has indicado.» en lugar de «… con la batería que queda de la ida.». Vacío, ni `nota` ni ningún texto cambia.
-- **Formulario guardado:** `valores["soc-vuelta"]` (texto, como los demás; `CAMPOS_FORMULARIO` de `formulario.js`); uno guardado antes de existir el campo se lee igual y el campo queda vacío.
+- **Textos** (`vista.js`; los comparten la página y la línea de órdenes): `textosTrayecto(t, { minimo, socVuelta })` (**retirado en el Plan 02**: hoy `textosResultado(r, efectivo)`). Con valor, la tarjeta de la **vuelta** dice «La vuelta sale con el N % que has indicado.» (`textoSalidaIndicada`, en `explicacion`, sustituye a «… que queda de la ida» y a «Esta vuelta cuenta con que cargues en el destino») y añade `nota` = «La energía y el coste de esa carga en el destino no se cuentan: la app no conoce su precio.» (`NOTA_CARGA_PROPIA`; **una sola vez**, en la tarjeta de la vuelta, para que salga aunque no haya panel de plan); lo que hay que subir es el campo: «Sal de X con al menos N % (súbelo en «Salgo de vuelta con»)» y «Con «Salgo de vuelta con» al 100 %, …». El aviso de `calculo.js` de una vuelta que sale antes de que acabe la ida acaba en «La vuelta se calcula igualmente con el N % que has indicado.» en lugar de «… con la batería que queda de la ida.». Vacío, ni `nota` ni ningún texto cambia.
+- **Formulario guardado:** `valores["soc-vuelta"]` (texto, como los demás; `CAMPOS_VIAJE` de `formulario.js`); uno guardado antes de existir el campo se lee igual y el campo queda vacío.
 - **Línea de órdenes:** `--soc-vuelta N` (0-100), solo con `--vuelta` (sin ella es un error; `socVueltaDeArgumentos`).
 
-«Llegar» (decisión del usuario, 28-nov) = dos condiciones a la vez: al llegar `socFin ≥ minimo` (el del usuario; 0 si lo deja vacío) y en
-ningún punto, llegada incluida, `socMin ≥ MARGEN_RUTA` (10 %, `contrato.js`). Así el mínimo del usuario solo cuenta al llegar y en el
-camino basta el margen. La falta de un escenario es `max(0, minimo − socFin, MARGEN_RUTA − socMin)`: lo que hay que añadir a la salida.
+«Llegar» (decisión del usuario, 28-nov) = dos condiciones a la vez: al llegar `socFin ≥ minimo` (el del usuario; `MINIMO_DEFECTO` = 20 si lo deja vacío, usuario 16-dic-2026) y en
+ningún punto, llegada incluida, `socMin ≥ margen` (10 % de serie; **`MARGEN_RUTA` se retiró en el Plan 02**: es `ajustes.margen`, 10 · 15 · 20 %). Así el mínimo del usuario solo cuenta al llegar y en el
+camino basta el margen. La falta de un escenario es `max(0, minimo − socFin, margen − socMin)`: lo que hay que añadir a la salida.
 
 ## Desglose del consumo: «¿por qué gasta más que la referencia?» (decisión del usuario, 11-dic)
 
@@ -232,7 +222,7 @@ porcentajesMeteo(d)    → { total, temperatura, viento, lluvia } | null   // % 
 
 **Etiqueta de la temperatura.** Un solo término para toda la temperatura (calefacción, batería fría, aire acondicionado y densidad del aire). Se llama «frío» si la temperatura media del trayecto (por tramos, la de la simulación) está por debajo de 22,5 °C, «calor» por encima de 23,5 °C y «temperatura» entre medias; el signo lo pone el número (con calor suave puede salir «calor −1»: el aire menos denso ahorra más de lo que gasta el aire acondicionado).
 
-**Dónde se calcula y dónde se escribe.** `calcularViaje` pone `trayecto.desglose` en cada trayecto (ida y vuelta; 6 simulaciones más cada uno, ~2 ms en la ruta Bilbao-Burgos). `textosTrayecto` añade dos campos, que comparten la página y la línea de órdenes (`textosDesglose(desglose)` de `vista.js`; `null` los dos si el trayecto no trae `desglose`):
+**Dónde se calcula y dónde se escribe.** `calcularViaje` pone `trayecto.desglose` en cada trayecto (ida y vuelta; 6 simulaciones más cada uno, ~2 ms en la ruta Bilbao-Burgos). `textosTrayecto` (hoy `textosResultado`) añade dos campos, que comparten la página y la línea de órdenes (`textosDesglose(desglose)` de `vista.js`; `null` los dos si el trayecto no trae `desglose`):
 
 - `meteorologia`: «Meteorología: +14 % (frío +9, viento +4, lluvia +1).» El % es `(E6 − E3) / E3` y el de cada término, su parte sobre E3, cada uno redondeado por separado; con signo («−3» con viento de cola; el menos es el tipográfico «−»); se omiten los términos que redondean a 0; si todo es 0, «Meteorología: sin efecto apreciable.»
 - `porQue`: «Por qué gasta 212 Wh/km y no 180: velocidad y tipo de vía +18, desnivel y altitud +4, frío +9, viento −6, lluvia +7.» Los enteros suman exactamente `212 − 180` (se redondea cada término y el resto va al término más grande); se omiten los términos a 0; con menos que la referencia, igual («Por qué gasta 165 Wh/km y no 180: …»). Si gasta lo mismo que la referencia pero unas cosas compensan a otras: «Gasta 180 Wh/km, igual que la referencia, porque unas cosas compensan a otras: …»; si todos los términos son 0, `null` (no hay nada que explicar).
@@ -317,8 +307,10 @@ Open-Meteo con `timezone=Europe/Madrid` pone a toda la respuesta el desfase de h
 
 ## Carga (parte 2)
 
+> **Retirado (marcado el 17-dic-2026).** Esta sección conserva el texto de las decisiones del 28-nov y del 11-dic, pero ya no existen: `MARGEN_RUTA` (hoy `ajustes.margen`, § «El margen es un parámetro»), `PAGO_DEFECTO`, `PENALIZACION_PARADA_MIN`, `puntuacion(plan, nivel)` con niveles, `NIVELES_PARADAS`, `menosParadas` y `dondeCargas` (hoy la prioridad, las redes y las tarjetas: § «Plan 03»), `textosTrayecto` (hoy `textosResultado`), los selectores `#como-pagas`, `#potencia-min`, `#tomas-min` y `#menos-paradas` (hoy el bloque «Carga»: `#carga-potencia`, `#carga-tomas`, `#opciones-prioridad`) y la excepción de `carga.js:267-272` de la carga en el destino por debajo del 10 % (§ «Ida y vuelta»). Manda el Plan 02 y el Plan 03; las reglas de abajo que no se contradicen con ellos siguen vigentes.
+
 Decisiones del usuario (28-nov-2026). Constantes en `contrato.js`: `RADIO_CARGADOR_KM = 3`, `RADIO_CARGA_DESTINO_KM = 10`, `FACTOR_DESVIO = 1.3`, `V_DESVIO_KMH = 40`,
-`MIN_POR_PARADA = 10`, `PENALIZACION_PARADA_MIN = 20`, `MARGEN_EMPATE_MIN = 5`, `TOPE_CARGA = 80`, `EFICIENCIA_CARGA = 0.95`, `PAGOS` (con `directo` el primero), `PAGO_DEFECTO = "toyota_go"`, `TOMAS_MIN = [1, 2, 4, 8]` y `TOMAS_MIN_DEFECTO = 2` (cargadores en el sitio), `NIVELES_PARADAS = ["rapido", "equilibrado", "minimas"]`, `NIVEL_PARADAS_DEFECTO = "rapido"` y `PENALIZACION_NIVEL_MIN = { rapido: 10, equilibrado: 20, minimas: 40 }` («Paradas») y, sin ser decisión del usuario,
+`MIN_POR_PARADA = 10`, `MARGEN_EMPATE_MIN = 5`, `TOPE_CARGA = 80`, `EFICIENCIA_CARGA = 0.95`, `PAGOS` (con `directo` el primero; **`PAGO_DEFECTO` se retiró en el Plan 02**: el precio de siempre es el directo, fijo en `calculo.js`), `TOMAS_MIN = [1, 2, 4, 8]` y `TOMAS_MIN_DEFECTO = 2` (cargadores en el sitio), (`NIVELES_PARADAS`, `NIVEL_PARADAS_DEFECTO` y `PENALIZACION_NIVEL_MIN` se retiraron en el Plan 03) y, **desde el Plan 03** (usuario, 16-dic-2026, decisiones 10-14: § «Plan 03»), `PRIORIDADES = ["tiempo", "paradas"]` (por defecto `tiempo`), `MODOS_TARJETAS = ["flexible", "solo"]` (por defecto `flexible`), `PENALIZACION_TARJETA_MIN = 10`, `MAX_REDES_PREFERIDAS = 12`, `MAX_REDES_ANADIDAS = 5` y `SEPARADOR_REDES = " | "`; y, sin ser decisión del usuario,
 `MAX_PARADAS = 8` (tope de la búsqueda).
 
 **Datos.** `datos/cargadores.json`: lista de `{ id, nombre, operador, lat, lon, via, potenciaKw (null = sin tope), tomasCc, precios:
@@ -341,7 +333,7 @@ trayecto en el escenario del plan (el central); tiempo = km a 40 km/h. **Mitad d
 la vuelta a la ruta se descuenta al salir. En ningún punto se baja del 10 %; a cada cargador se llega con ≥ 10 %; al destino, con `max(minimo, 10)`.
 En cada parada se carga lo justo para la siguiente parada o el destino (hasta el % mínimo que cumple esas reglas, sin pasar de `TOPE_CARGA`).
 Con tope 100 % las paradas que pasan del 80 % llevan `sobre80` y el plan `topeUsado: 100`. Una parada sin nada que cargar
-no existe. **Elección (decisión del usuario, 28-nov; sustituye a «menos paradas primero»):** gana el plan de **menor tiempo total** (conducir + desvíos + cargar +
+no existe. **Elección** (la regla de «tiempo» es la de siempre; **el Plan 03 añade la prioridad «paradas», las redes y las tarjetas: § «Plan 03», que manda sobre lo que sigue de «Paradas», `menosParadas`, `PENALIZACION_PARADA_MIN` y `puntuacion(plan, nivel)`, ya retirados**) (decisión del usuario, 28-nov; sustituye a «menos paradas primero»):** gana el plan de **menor tiempo total** (conducir + desvíos + cargar +
 `MIN_POR_PARADA` = 10 min por parada; el mismo tiempo que se muestra en «viaje …»). Si varios planes quedan a `MARGEN_EMPATE_MIN` = 5 min o menos del mejor, gana el
 que tiene **menos paradas del censo** (más de la lista revisada); si siguen iguales, menos paradas. Con las mismas paradas gana el más rápido: el precio solo desempata a igualdad de minutos (en la búsqueda, 1 € pesa 0,000001 min; decisión del usuario, 16-dic-2026: no se cambian minutos por céntimos). **Elegir entre capas:** no se compara `minutosTotal` sino la **puntuación** `puntuacion(plan) = minutosTotal + (PENALIZACION_PARADA_MIN − MIN_POR_PARADA) × paradas`, es decir, cada parada
 cuenta `PENALIZACION_PARADA_MIN` = 20 min (usuario, 28-nov: «Bilbao-Madrid 2 paradas ni hablar»: 10 de gestión que se muestran + 10 de preferir menos paradas); el tiempo mostrado sigue con 10 por parada. **Paradas** (usuario, 11-dic): selector `#menos-paradas` del panel del plan, junto a los otros dos, que fija cuánto cuenta cada parada **solo al elegir** entre planes (`puntuacion(plan, nivel)` de `carga.js`, y la comparación 80 %/100 % de `buscarPlan`): «Las justas para ir más rápido» (`rapido`: 10 min, es decir, solo la gestión, sin preferencia por menos paradas: la llegada más rápida; **el de por defecto**, usuario, 11-dic), «Equilibrado» (`equilibrado`: 20 min = `PENALIZACION_PARADA_MIN`; el de por defecto hasta el 11-dic) y «Las menos posibles» (`minimas`: 40 min). La app siempre muestra el tiempo real: `MIN_POR_PARADA`, `minutosGestion` y `minutosTotal` no dependen del nivel. Opción `menosParadas` de `planificar` y de `planificarViaje` (validada contra `NIVELES_PARADAS`; devuelta en el estado junto a `potenciaMin` y `tomasMin`); cambiarla recalcula el plan desde cero. Con «equilibrado», o sin la opción, el plan es exactamente el de antes de existir el selector.
@@ -496,7 +488,7 @@ Decisión del usuario, 28-nov-2026: cada coche necesita su configuración, y lo 
 
 **Elección de coche (decisión del usuario, 28-nov: listado cerrado de lo matriculado en España desde 2020, con al menos 250 km WLTP).** La identificación del coche es cerrada contra `datos/vehiculos_es.json`: selectores encadenados Marca → Modelo → Año → Versión, sin texto libre; **quien no está en el listado no puede usar la app**: «Mi coche no está» solo dice «Tu coche no está en la lista. Mientras no se incluya, la calculadora no está disponible para él.» y ofrece «Proponer un coche que falta».
 - **Fuente.** Microdatos mensuales de matriculaciones de la DGT (`https://www.dgt.es/microdatos/salida/AAAA/M/vehiculos/matriculaciones/export_mensual_mat_AAAAMM.zip`; fichero de ancho fijo, ISO-8859-1, campos del diseño de registro de la DGT). **Condiciones de reutilización en que se apoya:** el aviso legal de datos.gob.es (https://datos.gob.es/avisolegal): uso libre, comercial y no comercial, **citando la fuente**, sin alterar el sentido de los datos, **mencionando la fecha de la última actualización** y sin sugerir respaldo del organismo. Por eso el pie dice «Vehículos matriculados: DGT (microdatos de matriculaciones), datos hasta AAAA-MM» con el enlace al aviso, y el propio JSON lleva `atribucion`, `licencia` y `datosHasta`. **Al regenerar, actualizar la fecha del pie** (lo comprueba `tests/vehiculos.test.mjs`).
-- **`tools/matriculaciones.mjs`** (`node tools/matriculaciones.mjs`; `--cache <dir>` (por defecto `%LOCALAPPDATA%\ZClaude\calculadora-consumo\dgt-matriculaciones`, fuera del repo), `--datos`, `--desde AAAA-MM` (2020-01), `--hasta`, `--sin-red`, `--refrescar`, `--tipos`, `--forzar`, `--ayuda`). Sin dependencias: baja cada mes a la caché (`.tmp` + renombrado, validando que es un zip), lee el zip con `zlib` (directorio central + `inflateRaw` por streaming; sin `tar`) y procesa línea a línea. **Filtro:** categoría eléctrica `BEV` (no basta `COD_PROPULSION=2`: incluye REEV), `COD_TIPO=40` (turismo), `IND_NUEVO_USADO=N`; potencias de 0 o menores de 15 kW se descartan y se cuentan. **Meses que la DGT no publica (404: 2022-05, 2025-10)** van al informe y no paran la corrida. **Grupo** = marca + modelo limpio + versión técnica (kW redondeado, autonomía WLTP a 5 km, consumo WLTP en Wh/km); las revisiones «(1A)», «(1B)» se juntan; mínimo **10 matriculaciones** desde 2020; **WLTP completa y corte de 250 km** (abajo); cada grupo lleva sus años de matriculación y sus unidades. Limpieza del modelo: quita la marca repetida, normaliza espacios y mayúsculas («MODEL Y» → «Model Y»; BZ4X, EV3, ID.4 tal cual). Se niega a escribir (sin `--forzar`) si salen menos de 300 grupos, se leyó menos del 90 % de los meses, una entrada propia no tiene grupo o hay ids repetidos. Escribe `vehiculos_es.json` (una fila por línea, menos de 300 KB) y `vehiculos_es_informe.txt`. **Se regenera a mano; no hay tarea mensual.** Tarda ~30 s con la caché llena (la primera vez, unos 0,8 GB de bajada). Ojo: la tarea mensual `CalculadoraConsumo-Censo` confirma el repo, así que puede incluir estos ficheros.
+- **`tools/matriculaciones.mjs`** (`node tools/matriculaciones.mjs`; `--cache <dir>` (por defecto, una carpeta `dgt-matriculaciones` en la caché local del usuario, fuera del repo), `--datos`, `--desde AAAA-MM` (2020-01), `--hasta`, `--sin-red`, `--refrescar`, `--tipos`, `--forzar`, `--ayuda`). Sin dependencias: baja cada mes a la caché (`.tmp` + renombrado, validando que es un zip), lee el zip con `zlib` (directorio central + `inflateRaw` por streaming; sin `tar`) y procesa línea a línea. **Filtro:** categoría eléctrica `BEV` (no basta `COD_PROPULSION=2`: incluye REEV), `COD_TIPO=40` (turismo), `IND_NUEVO_USADO=N`; potencias de 0 o menores de 15 kW se descartan y se cuentan. **Meses que la DGT no publica (404: 2022-05, 2025-10)** van al informe y no paran la corrida. **Grupo** = marca + modelo limpio + versión técnica (kW redondeado, autonomía WLTP a 5 km, consumo WLTP en Wh/km); las revisiones «(1A)», «(1B)» se juntan; mínimo **10 matriculaciones** desde 2020; **WLTP completa y corte de 250 km** (abajo); cada grupo lleva sus años de matriculación y sus unidades. Limpieza del modelo: quita la marca repetida, normaliza espacios y mayúsculas («MODEL Y» → «Model Y»; BZ4X, EV3, ID.4 tal cual). Se niega a escribir (sin `--forzar`) si salen menos de 300 grupos, se leyó menos del 90 % de los meses, una entrada propia no tiene grupo o hay ids repetidos. Escribe `vehiculos_es.json` (una fila por línea, menos de 300 KB) y `vehiculos_es_informe.txt`. **Se regenera a mano; no hay tarea mensual.** Tarda ~30 s con la caché llena (la primera vez, unos 0,8 GB de bajada). Ojo: la tarea mensual `CalculadoraConsumo-Censo` confirma el repo, así que puede incluir estos ficheros.
 - **WLTP completa y corte de autonomía (decisión del usuario, 28-nov-2026).** Todos los coches de la lista tienen publicadas la autonomía y el consumo WLTP, y ninguno baja de **`AUTONOMIA_MIN_WLTP_KM` = 250 km** (constante en `js/contrato.js`; sobre la autonomía del grupo, redondeada a 5 km, así que 248 km entra como 250). Sin corte por kW (KW_ITV no es comparable entre marcas: el Kia EV3 de 603 km figura con 50 kW). Orden en `filtrarWltp`: (1) un grupo sin km o sin Wh/km cuyo modelo (marca + modelo limpio) tiene otros grupos con WLTP completa **se descarta** (el usuario elige entre los que tienen datos); (2) un grupo sin WLTP de un modelo sin ningún grupo con WLTP se completa con una entrada de `coches_propios.json` con `sinWltpDgt: true` (autonomía y consumo del **fabricante**, de su web oficial en España, ficha técnica o configurador, leída con Firecrawl; `fuente` URL y `fecha`; nunca EV Database ni Open EV Data), con el extremo más desfavorable si el fabricante da un intervalo (menos autonomía, más consumo; el intervalo va en la `nota` de la entrada) y con otra web oficial europea de la marca si la de España no trae cifras; si la versión no se identifica con seguridad o ninguna web oficial da cifra, **se descarta** y va al informe; (3) corte de 250 km sobre la autonomía ya completada. El grupo completado lleva `fuenteWltp` (URL) en el JSON y la ficha dice «consumo WLTP del fabricante». La herramienta se niega a escribir si queda algún grupo sin km o sin wh. Hoy (2026-10): de 2.589 grupos, regla 1 descarta 27 (2.903 matriculaciones), regla 2 completa 9 con la web oficial del fabricante (1.461 matriculaciones: ID. Buzz Pro LR, GTX LR y 4MOTION LR, Cayenne, Cayenne S y Cayenne Turbo, Eclipse Cross EV, EQS 500 4MATIC, Denza Z9GT) y no descarta ninguno por falta de dato y el corte quita 121 (18.854 matriculaciones, el 5,0 %; 30 modelos: Dacia Spring, Mini Cooper SE, Smart, Twingo, Dolphin Surf, Fiat 500, MX-30…); quedan 2.441 grupos (359.051 matriculaciones) y, tras juntar las versiones casi iguales, **1.038** (225 KB).
 - **KW_ITV no es comparable entre marcas** (cada fabricante declara la potencia de forma distinta: máxima, nominal o continua), así que el kW sirve para distinguir versiones de un mismo modelo, no para comparar coches de marcas distintas. Open EV Data no trae potencia del motor, así que el cruce no puede usarla.
 - **Versiones casi iguales, juntadas (decisión del usuario, 28-nov).** La DGT parte un mismo coche en varios grupos por llantas o equipamiento. `fusionarGrupos` de `tools/matriculaciones.mjs` junta, dentro de un mismo modelo, los grupos con la misma tracción (o las dos sin tracción conocida), consumo WLTP y autonomía WLTP a menos del **3 %** entre sí (sobre el menor; enlace completo, sin encadenar). La potencia de la DGT ni junta ni separa. No se juntan los de nombre propio ni los completados a mano con la cifra del fabricante. El grupo resultante lleva la autonomía **menor** (`km`, y `kmMax` si hay otra mayor) y el consumo **mayor** (`wh`), los años en unión, las unidades en suma, la potencia del miembro con más matriculaciones (`kw`, y `kwRango` si hay varias; la etiqueta de la página no enseña los kW de un grupo con rango) y batería y carga, cada una por separado, la **menor** si coinciden (±0,5) todos los miembros que tienen el dato y al menos uno lo tiene; si discrepan, sin dato (decisión del usuario, 28-nov: antes hacía falta el dato en todos; con la regla nueva, 198 grupos con batería y 75 con carga, frente a 190 y 73). Medida del umbral (informe): 0 % 2.379 grupos, 2 % 1.188, **3 % 1.038**, 5 % 864, sin salto brusco. El id del grupo juntado cambia: el JSON lleva `idsFusionados` (id viejo → id nuevo, 1.443 hoy) y `indexarVehiculos(vehiculos, { idsFusionados })` hace que una ficha guardada con un id viejo siga siendo de su grupo (manda el id vivo); la herramienta no escribe si una clave coincide con un id vivo, un valor no es un id vivo o hay ids repetidos (`comprobarIdsFusionados`). Los ids pueden volver a cambiar si al regenerar cambia el miembro principal o los extremos del grupo juntado: entonces la ficha guardada no se reconoce y sale la ficha vacía.
@@ -512,3 +504,437 @@ Decisión del usuario, 28-nov-2026: cada coche necesita su configuración, y lo 
 - **Open EV Data** (`tools/coches.mjs` → `datos/coches.json`, licencia MIT, https://github.com/KilowattApp/open-ev-data) ya no se ofrece en la ficha: es solo la fuente del cruce. Atribución en el pie («Batería y carga aproximadas de los coches: Open EV Data …, MIT.»). `tools/coches.mjs` no cambia (se regenera a mano).
 
 **CLI.** `--soc-vuelta N` (% de 0 a 100, solo con `--vuelta`): «Salgo de vuelta con N %» (ver § Veredicto). `--bateria N` (kWh), `--carga-max N` (kW), `--referencia N` (Wh/km, de 90 a 360: `factorConsumo` = N ÷ `consumoRefMotor(P)`) y, solo para el texto del resultado, la identidad: `--marca`, `--modelo` y `--version` (cada una de 1 a 40 caracteres; el nombre sale «Marca Modelo Versión» y, desde la CLI, sin año ni id; si falta la marca o el modelo, el del C-HR+, y sin `--version` no hay versión) o `--coche "nombre"` (texto libre, manda sobre las tres). Números y textos se validan como en la ficha (fuera de rango = error con el flag: `--marca: Marca: obligatoria.`); sin flags, el Toyota C-HR+ Electric 250 de 2026. `cocheDeArgumentos(a, P)` los lee; `--ayuda` los explica. La manera de antes sigue valiendo para los guiones viejos: `--factor N` (0,5 a 2) y `--ajuste N` (×0,75 … ×1,25, lista `AJUSTES`) multiplican el consumo del C-HR+ (`factorUsado`); con `--referencia` es un error mezclarlos.
+
+## Plan 02: obtener, evaluar y el resultado por trayecto
+
+> **Estado (16-dic-2026): el Plan 02 está implementado** (motor, textos, pantalla y línea de órdenes), y la limpieza final de la fase 4 —retirar lo que ya nada usa— está hecha. Probado en `tests/plan02_*.test.mjs` y `tests/cli_plan02.test.mjs`: `obtenerViaje`, `necesitaRed`, `reintentarDatos`, `evaluarViaje`, `alternativasDeParada` (`calculo.js`), los ajustes en tres capas (`ajustes.js`), el margen 10/15/20 en `carga.js`, `veredicto.js` (`simularEscenarios`, `falta`/`llega` con margen), `desglose.js` (`escenario: "exigente"`), `meteo.js` (`sesion()`), `contrato.js` (`MARGENES`, `MARGEN_DEFECTO`, `CLAVE_AJUSTES`) y la línea de órdenes (`--margen`, `--exigente`, `imprimirResultado`). Las funciones de antes (`calcularViaje`, `normalizarEntrada`, `planificarViaje`, `cambiarParadaViaje`, `alternativasViaje`, el veredicto de `veredicto.js` con sus palancas, `textosTrayecto`, `textosPlan`, `MARGEN_RUTA`, `PAGO_DEFECTO`…) se han retirado. **Desviaciones decididas en la implementación:** (1) la decisión A sube la llegada de la ida tanto si la ida ya tiene paradas como si llega sin parar (`sin_parar` / `justo`): cuando la vuelta, saliendo con lo que deja la ida, no tiene plan, la ida se vuelve a planificar con la llegada mínima que la vuelta necesita (la ida hace entonces una parada, y solo se usa si da `con_paradas`); si no se puede, la vuelta queda `sin_plan` con `ida_no_alcanza`. (2) `planificar` ya no tiene la excepción antigua de la carga en el destino: sin `margen` explícito rige el margen por defecto (10) y, siempre, la regla estricta. (3) `cargarDatosCarga` da a las estaciones del censo sin operador reconocido el precio por defecto de `operadores.json` (0,65 €/kWh) en `precios.directo`, para que «Todos los cargadores» las incluya. (4) La búsqueda del mejor plan no se lanza si `hayCadena` dice que no existe ninguna (el diagnóstico sale igual); el tiempo de carga con el que se ELIGE entre planes sale de una tabla (milésimas de minuto de diferencia con `minutosCarga`; lo que se muestra y se cobra sigue saliendo de `minutosCarga`). (5) Una sugerencia combinada lleva además `cambios: [etiquetas]`. **Las cifras de esta sección salen de ejecutar el motor de hoy** sobre las grabaciones de `tests/casos/plan02/` (§ «Grabaciones y casos de aceptación»).
+
+**Quién hace qué.** *Motor y textos* (fases 1-2): `calculo.js`, `carga.js`, `veredicto.js`, `desglose.js`, `meteo.js`, `contrato.js`, el nuevo `ajustes.js` y `vista.js`. *Pantalla* (fase 3): `app.js`, `index.html`, `app.css`, `grafico.js`, `mapa.js`, `formulario.js`. Lo único que cruzan es lo de esta sección: `obtenido`, `ajustes`, `Evaluacion`/`Resultado` y las funciones de texto de § «Textos». La pantalla no calcula nada (ni porcentajes ni estados ni «cuánto falta»): lo lee del `Resultado`; el motor no sabe del DOM.
+
+### Piezas y qué pasa con lo que ya existe
+
+| Módulo | Nuevo | Cambia | Se mantiene | Se retira |
+|---|---|---|---|---|
+| `calculo.js` | `obtenerViaje`, `necesitaRed`, `reintentarDatos`, `evaluarViaje`, `alternativasDeParada` | `normalizarEntrada` (se parte: lo que pide red y lo que no) | `ErrorCalculo`, `cargarDatosCarga` (misma forma) | `calcularViaje`, `normalizarEntrada`, `socVueltaDe`, `socVueltaFijo`, `planificarViaje`, `cambiarParadaViaje`, `alternativasViaje` (retirados) |
+| `ajustes.js` (puro) | `ajustesEfectivos`, `validarAjustes`, `ajustesGuardadosDe`, `guardadoDeAjustes`, `redesEfectivas`, `aplicarSugerencia`, `fijarParada`, `soltarParada` | | | `ajustesGeneralesDe`, `pagoDeDonde`, `dondeDePago` (Plan 03) |
+| `contrato.js` | `MARGENES`, `MARGEN_DEFECTO`, `CLAVE_AJUSTES`, y del Plan 03 `PRIORIDADES`, `MODOS_TARJETAS`… (§ «Plan 03») | `PAGO_DEFECTO` (retirado) | `PAGOS` (interno de `carga.js`), `ADVERSO` (= el «exigente») | `MARGEN_RUTA` (retirado: `MARGEN_DEFECTO`) |
+| `veredicto.js` | `simularEscenarios` | `falta` y `llega` reciben el margen | `falta`, `llega` | `evaluarTrayecto`, `evaluarViaje` (el de veredicto.js, que no es el nuevo), palancas (`salirCon100`, `masDespacio`), `hueco`, `salirCon`, `veredicto` (`sin_carga` / `recomendada` / `necesaria`) |
+| `carga.js` | `margen`, `fijadas` y `objetivoLlegada` en `planificar`; `antesPct` / `despuesPct` y `frontera` en el plan; `indexarCercanos` | `preparar`, `arista` (sin la excepción del destino) | `planificar`, `cambiarParada`, `alternativas`, `puntuacion`, `cercanos`, `candidatos`, `socNodos`, `minutosCarga` | la excepción de `carga.js:267-272` |
+| `meteo.js` | `meteo.sesion()` | | `obtenerMeteo`, `meteoManual`, `instanteMadrid`, `partesMadrid`, `meteo.en` y `meteo.avisos` (los usan las pruebas de `meteo.js` y la meteo a mano de `motor.js`; el cálculo nuevo solo usa `sesion()` y `avisosBase`) | |
+| `desglose.js` | | `desgloseConsumo` recibe `escenario` | | |
+| `vista.js` | `textosResultado`, `notasDelResultado` | `tablaDetalle`, `descripcionGrafico`, `definicionVeredicto` (reciben los `Resultado`s y el margen y escenario elegidos) | `textoParada`, `textoTotales`, `textoAlternativa`, `textosDesglose`, `PAGOS_TEXTO` (solo para el correo del cargador), formateadores | `textosTrayecto`, `textosPlan`, `mensajeSinPlan`, `causaFallo`, `frasePalanca`, `ETIQUETAS`, `etiquetaVeredicto`, `distanciaTiempo`, `notaTiempo`, `pctFalta`, `NOTA_PLAN`, `usaCenso`, `AYUDA_PARADAS` (retirados; las ramas de antes de `tablaDetalle`, `descripcionGrafico` y `definicionVeredicto` también) |
+
+**Retirada ordenada (hecha).** Las fases 1 y 2 añadieron lo nuevo sin romper lo viejo; la pantalla nueva y la línea de órdenes solo importan lo nuevo. Lo de la columna «Se retira» se borró, con las pruebas que solo lo ejercitaban, en el paso de limpieza de la fase 4 (después, `node tools/version.mjs`). `graficoSvg` es ahora el gráfico del plan (antes `graficoPlan`); en `formulario.js` solo queda `CAMPOS_VIAJE` (la lista de antes, con las cuatro preferencias de carga, la leen las pruebas de migración con `leerGuardado`). Se conservan las claves `calcConsumo:*` del almacenamiento y la migración de lo guardado antes. Siguen en `carga.js` el parámetro `preferir` y en `motor.js` la física y la conversión de los modos de velocidad de antes (`velocidadDeModoLegado`).
+
+### Los ajustes: tres capas
+
+```js
+ajustes = {
+  general: {                    // Configuración general: vale para todos los viajes y se guarda
+    coche: { P, factorConsumo, cargaMaxKw, consumoRef?, nombre? },   // lo de «Mi coche»: P = aplicarCoche(P, ficha), factorConsumo = factorDeCoche(ficha, P)
+    margen: 10,                 // 10 | 15 | 20 (MARGENES); 10 por defecto
+    redesPreferidas: [],        // Plan 03: nombres de red (≤ MAX_REDES_PREFERIDAS = 12); [] = todas las redes
+    tarjetas: [],               // Plan 03: ids de tarjeta (de datos/tarjetas.json) que tiene el usuario; [] = ninguna
+  },
+  viaje: {                      // Valores del viaje: franja a la vista y «Más ajustes»; se guardan con el formulario
+    soc0: 95, salidaMs, vueltaMs,                  // batería al salir; instantes de salida y de vuelta (fecha y hora de Madrid, ya como instantes). En «Calcular» valen lo mismo que `entrada.salidaMs` y `vueltaMs`; después, la franja cambia solo estos
+    velocidadRelativa: 100, velocidadMaxima: null, // como hasta ahora
+    minimo: 0,                  // «llegar con al menos»; el efectivo es max(minimo, margen)
+    socVuelta: null,            // «salgo de vuelta con N %» (0-100) o null
+    ocupantes: 0, equipajeKg: 50,
+    // Plan 03: la carga se elige POR VIAJE (antes eran valores generales)
+    potenciaMin: 50,            // uno de POTENCIAS_MIN
+    tomasMin: 2,                // uno de TOMAS_MIN
+    prioridad: "tiempo",        // "tiempo" | "paradas" (PRIORIDADES)
+    redesAnadidas: [],          // ≤ MAX_REDES_ANADIDAS = 5: redes que se suman solo en este viaje
+    redesQuitadas: [],          // redes preferidas que se quitan solo en este viaje
+    modoTarjetas: "flexible",   // "flexible" | "solo" (MODOS_TARJETAS)
+  },
+  soloEsteViaje: {},            // Cambios que valen hasta el próximo «Calcular»; ver las claves permitidas abajo
+}
+```
+
+**Precedencia** (la más específica gana): `soloEsteViaje` > `viaje` > `general`. `soloEsteViaje` solo admite estas claves (`CLAVES_SOLO_ESTE_VIAJE` = las de carga del viaje + `margen`, `minimo`, `velocidadRelativa`, `velocidadMaxima`, `exigente` y `fijadas`; otra es un error de `validarAjustes`): `potenciaMin`, `tomasMin`, `prioridad`, `redesAnadidas`, `redesQuitadas`, `modoTarjetas` (`CLAVES_CARGA_VIAJE`), `margen`, `minimo`, `velocidadRelativa`, `velocidadMaxima`, `exigente` (booleano; `false` si no está) y `fijadas` (`{ ida: [id], vuelta: [id] }`, § «Paradas a mano»). Las claves generales son `CLAVES_GENERALES = ["margen", "redesPreferidas", "tarjetas"]`. **`soloEsteViaje` se vacía en cada «Calcular»** (una obtención nueva; también `exigente` vuelve a `false` y `fijadas` se vacía), y **nunca** se escribe en `general` ni se guarda. Un atajo de la franja o un botón de «sin plan» solo escriben ahí. Cambiar `general` (coche, margen, redes preferidas, tarjetas) no vacía nada y recalcula el viaje en pantalla sin red.
+
+`ajustesEfectivos(ajustes)` → objeto plano con todo resuelto (`P`, `factorConsumo`, `cargaMaxKw`, `margen`, `redesPreferidas`, `tarjetas`, `potenciaMin`, `tomasMin`, `redesAnadidas`, `redesQuitadas`, `redes` = `redesEfectivas(redesPreferidas, redesAnadidas, redesQuitadas)` (el conjunto S del Plan 03; `[]` = todas), `prioridad`, `modoTarjetas`, `soc0`, `salidaMs`, `vueltaMs`, `velocidadRelativa`, `velocidadMaxima`, `minimo`, `llegadaMinPct` = `max(minimo, margen)`, `socVuelta`, `ocupantes`, `equipajeKg`, `exigente`, `fijadas: { ida: [], vuelta: [] }`) y `origenes` (de qué capa viene cada clave, incluida `redes`: `"general" | "viaje" | "soloEsteViaje"`), para que la franja diga «Más ajustes · Solo este viaje: Todas las redes». **Ya no hay `dondeCargas`, `pago` ni `menosParadas`**: «pago» es un detalle interno de `carga.js` (`calculo.js` pasa siempre `directo` como precio de respaldo). Es una función pura; `evaluarViaje` la usa y devuelve el resultado en `Evaluacion.ajustes`. `validarAjustes(ajustes, { ahoraMs })` lanza `ErrorCalculo` (servicio `"entrada"`, mensaje en castellano) con los mismos rangos de hoy (batería 0-100, velocidad relativa 50-150, máxima 30-200, ocupantes 0-8, equipaje 0-1.000, `socVuelta` 0-100 y «solo con ida y vuelta») y los nuevos: margen no es 10 | 15 | 20, `potenciaMin` / `tomasMin` / `prioridad` / `modoTarjetas` fuera de lista, `redesPreferidas`, `redesAnadidas`, `redesQuitadas` o `tarjetas` que no son listas de textos, más de 12 preferidas o más de 5 añadidas («como mucho 5»), clave de `soloEsteViaje` no permitida, `salidaMs` / `vueltaMs` que no son instantes finitos, hora que ya pasó (solo si el trayecto usa previsión o normales, como hoy; `evaluarViaje` la mide contra `obtenido.ahoraMs`, nunca contra el reloj del ordenador: la pantalla comprueba el suyo al editar) y vuelta no posterior a la salida.
+
+**Redes** (decisión 10-11). El conjunto efectivo es **S = (`redesPreferidas` − `redesQuitadas`) ∪ `redesAnadidas`**; vacío = todas. La red de una estación es cada parte de `operador` partido por `" | "` (`redesDeCargador(c)` de `carga.js`; «Iberdrola | bp pulse» es de las dos); la estación vale si alguna de sus redes está en S (`enRedes(c, redes)`). El filtro se aplica a candidatos, a la carga en el destino, a las alternativas y a las paradas a mano. `redesDeDatos(datosCarga)` (`calculo.js`) → `[{ nombre, sitios }]` ordenado por `sitios` descendente (lista revisada + censo; una estación de dos redes suma en las dos): lo que usa el buscador de redes de la pantalla (las 12 primeras como botones). Con los datos de hoy salen unas 90 redes; Iberdrola y Repsol son las mayores.
+
+**Almacenamiento (se conservan las claves `calcConsumo:*`; cambiarles el nombre borraría lo guardado de cada usuario, ver `CLAUDE.md`).**
+- `calcConsumo:formulario:v1` (existe): sigue guardando origen, destino, «por», ida / ida y vuelta y `valores` (`bateria`, `soc-vuelta`, `velocidad-relativa`, `velocidad-maxima`, `ocupantes`, `equipaje`, `minimo`, `salida-fecha`, `salida-hora`, `vuelta-fecha`, `vuelta-hora`). `CAMPOS_VIAJE` (`formulario.js`) no trae `pago`, `potencia-min`, `tomas-min` ni `menos-paradas`; `ajustesGuardadosDe` los lee todavía del formulario crudo (una sola vez, para migrar). **No** se guardan `exigente`, `fijadas` ni nada de `soloEsteViaje`.
+- `calcConsumo:coche:v1`, `calcConsumo:cocheSinIndicar:v1`, `calcConsumo:favoritos:v1`, `calcConsumo:ruta:*` y `calcConsumo:altitud:v1`: no cambian.
+- **`CLAVE_AJUSTES` = `calcConsumo:ajustes:v1`**, ahora en su **versión 2**: `{ v: 2, margen, redesPreferidas, tarjetas, carga: { potenciaMin, tomasMin, prioridad, redesAnadidas, redesQuitadas, modoTarjetas } }` (`guardadoDeAjustes(general, carga)`). La clave `carga` son los valores de carga del viaje: se guardan como los de partida del viaje siguiente, no hay «Calcular» que los vacíe. `preguntaPago` ya no existe (la pregunta única de la decisión B se retiró: nada que preguntar si el pago ya no es un ajuste).
+
+**Migración (decisión 10; pura).** `ajustesGuardadosDe(guardadoAjustes, guardadoFormulario)` → `{ general, carga, escribir, guardado }`:
+1. Si `calcConsumo:ajustes:v1` existe y es de la versión 2 y vale, se usa tal cual (`escribir: false`).
+2. Si es de la **versión 1** (`{ v: 1, margen, dondeCargas, potenciaMin, tomasMin, menosParadas, preguntaPago }`), se convierte (`escribir: true`): `margen`, `potenciaMin` y `tomasMin` se conservan (los dos últimos pasan al viaje); `menosParadas` → `prioridad` (`rapido` y `equilibrado` → `tiempo`; `minimas` → `paradas`: con «paradas» siempre la que antes se llamaba «las menos posibles»); `dondeCargas` y `preguntaPago` se descartan salvo lo de abajo.
+3. Si no hay nada v1 ni v2, se construye de lo que haya en `valores` del formulario guardado, solo si vale: `potencia-min` y `tomas-min` → `potenciaMin`, `tomasMin`; `menos-paradas` → `prioridad` como arriba; `pago` → redes:
+
+| `pago` (formulario) o `dondeCargas` (v1) | Resultado |
+|---|---|
+| `directo`, `toyota_go`, `toyota_active`, `toyota_activeplus` | todas las redes (`redesAnadidas: []`): esas tarjetas Toyota valían en casi todas y ya no son un ajuste |
+| `tesla_app` / `tesla` | `redesAnadidas: ["Tesla"]` (solo en el viaje de partida; `redesPreferidas` queda vacío) |
+| `zunder_app` / `zunder` | `redesAnadidas: ["Zunder"]` |
+| ausente o desconocido | todas las redes |
+
+4. Primera visita (nada guardado): todas las redes, sin tarjetas, 10 %, 50 kW, 2 cargadores, «tiempo», «flexible».
+Un valor corrupto o fuera de lista se descarta campo a campo (los demás se aprovechan). Las claves de lo guardado en `calcConsumo:ajustes:v1` se escriben otra vez, ya en v2, la primera vez que se lee de las viejas (`escribir: true`).
+
+### `obtenerViaje(entrada, deps)`: lo que pide red
+
+```js
+async obtenerViaje(entrada, deps) → obtenido
+entrada = { origen, destino, por: [], idaYVuelta, salidaMs, vueltaMs | null, meteoManual: { T, v, d, p } | null }   // origen, destino y por: { lat, lon, nombre }, como hoy
+deps    = { fetch, cache, ahoraMs, esperar, esperarMeteo, alProgreso, leerJson, previo?, secuencia?, obtenerTrayecto?, obtenerMeteo? }
+```
+
+- Valida la entrada (lo que hoy hace `normalizarEntrada` y no depende del coche ni de los ajustes: puntos, «por» ≤ 2, fechas, hora pasada salvo meteo manual). Lanza `ErrorCalculo` con `servicio` `"entrada" | "valhalla" | "altitud" | "meteo"`, como hoy; **un fallo de ruta o de meteo no devuelve un `obtenido` a medias** (la pantalla ofrece «Reintentar» y, si falla la meteo, «Calcular con 10 °C sin viento», como hoy).
+- Pide, **una detrás de otra** como hoy (Valhalla público: 1 petición por segundo): ruta de ida → meteo de la ida → ruta de la vuelta → meteo de la vuelta. **Los datos de carga** (`leerJson` → `cargarDatosCarga`) se piden **a la vez que la primera ruta** y no después de la última meteo; **se espera a que acaben, pero su fallo no se propaga** (ver más abajo).
+- No necesita el coche (`P`) ni ningún ajuste: la masa, el consumo y todo lo demás es de `evaluarViaje`.
+
+```js
+obtenido = {                    // INMUTABLE: ninguna función lo modifica; evaluarViaje es pura sobre él
+  secuencia,                    // la de deps.secuencia, tal cual (o null)
+  ahoraMs,                      // el instante de esta obtención: de él cuelga el umbral de 15 días y la ventana de la previsión
+  entrada,                      // la entrada normalizada
+  trayectos: [{                 // 1 o 2: ida y, si hay, vuelta
+    id: "ida" | "vuelta", de, a, por,
+    clave,                      // `claveRuta` del trayecto (origen>por…>destino, coordenadas redondeadas como para el servicio)
+    ruta: { tramos, km, puntos, sinLimiteKm, avisos },     // de obtenerTrayecto, tal cual
+    meteo,                      // reutilizable (abajo)
+    fuente: "prevision" | "normal" | "manual", orientativo,
+    salidaMs,                   // la salida con la que se obtuvo la meteo (en normales, de ella sale el día de las ventanas)
+  }],
+  datosCarga: { cargadores, curva, censo, festivos, sinCenso? } | null,   // forma de `cargarDatosCarga`
+  errorDatos: ErrorCalculo | null,   // si faltan cargadores.json o curva_carga.json (servicio "datos")
+}
+```
+
+**La meteo guardada se reutiliza sin acumular avisos.** Hoy `meteo.en()` va añadiendo avisos al propio objeto (`meteo.js:224-233`), así que una segunda simulación los heredaría. Desde el Plan 02 la meteo guardada es **inmutable** y se consulta por sesiones:
+
+```js
+meteo.fuente, meteo.orientativo        // como hoy
+meteo.avisosBase: string[]             // los que ya trae al nacer (en normales: «Más de 15 días: media de los últimos 10 años, orientativa»); nunca crece
+meteo.sesion() → { en(kmMitad, instanteMs) → { T, v, d, p }, avisos: string[] }   // `avisos` = avisosBase + los que emite ESTA sesión («hora fuera de la previsión», «datos vacíos»)
+```
+
+`evaluarViaje` abre **una sesión por trayecto y por evaluación** y lee `avisos` después de simular; así pasar de una hora con aviso a otra normal no deja el aviso, y dos evaluaciones iguales dan resultados `deepEqual`. `meteoManual` produce una meteo con la misma interfaz (`avisosBase: []`). Lo que `meteo.js` ya expone (`en`, `avisos`) sigue ahí hasta la limpieza, para el código viejo.
+
+**Cuándo hay que volver a pedir (una sola función pura, la usa la pantalla y la usan las pruebas):**
+
+```js
+necesitaRed(obtenido, { entrada, salidaMs, vueltaMs }) → { hay, ida: Motivo | null, vuelta: Motivo | null }   // pura: sin Date.now(); el reloj es `obtenido.ahoraMs`
+Motivo = { motivo: "origen" | "destino" | "por" | "trayecto_nuevo" | "meteo_manual" | "dia" | "umbral", red: ["ruta"?, "meteo"?] }
+```
+
+`entrada` (opcional) trae lo que cambió del formulario (origen, destino, por, idaYVuelta, meteoManual); `salidaMs` y `vueltaMs` son los instantes que el usuario quiere ahora (los de `ajustes.viaje`). **El único reloj es `obtenido.ahoraMs`** (el de la obtención, el mismo con el que `obtenerMeteo` eligió fuente y bajó la serie): la función no mira la hora del ordenador, así que da lo mismo hoy que en una prueba con el reloj fijo. Reglas, por trayecto:
+- **Ruta** (y con ella la meteo, porque sus puntos salen de la ruta): cambia la `clave` (origen, destino o «por»: «por» solo mueve la ida) o el trayecto no existía (pasar de «solo ida» a «ida y vuelta» pide solo la vuelta: `trayecto_nuevo`).
+- **Meteo**: la fuente que toca ahora = `previsión` si `salidaMs ≤ obtenido.ahoraMs + 15 días` y `normal` si no (`DIAS_PREVISION`; **el mismo criterio que `obtenerMeteo`**, medido con el reloj de la obtención, no con el de ahora). Se vuelve a pedir si (1) esa fuente no es la guardada (`umbral`: cruzar los 15 días en cualquiera de los dos sentidos); (2) la fuente es `normal` y cambia el **día de Madrid** de la salida (`dia`: las normales se bajan en ventanas de 3 días desde el día de salida, `meteo.js:308-316`); (3) se pasa de meteo manual a no manual (`meteo_manual`, con red) o al revés (`meteo_manual`, `red: []`: se construye al momento).
+- **No piden red**: batería, hora (con previsión: cualquiera dentro de la serie; con normales: la hora **del mismo día**), velocidades, mínimo, exigente, margen, coche, preferencias, ocupantes, equipaje, paradas a mano. Una hora que ya pasó es un error de entrada de `validarAjustes`, no una petición.
+
+`obtenerViaje(entrada, { previo })` **reaprovecha** de `previo.trayectos` la ruta de cada trayecto cuya `clave` no cambió y la meteo cuyo `necesitaRed` dé `null`; un «Calcular» del botón **no** pasa `previo` (previsión fresca). Con `previo`, `secuencia`, `ahoraMs` y `datosCarga` son los nuevos. El orden de las peticiones es el de siempre y solo se piden los trayectos que lo necesitan.
+
+**Los datos de carga son un argumento aparte de la evaluación** para poder pedirlos solos. `reintentarDatos(obtenido, leerJson) → obtenido'` (async) vuelve a leer los datos (`cargarDatosCarga`), conserva por referencia `ruta` y `meteo` de cada trayecto (**0 peticiones de ruta, altitud, meteo**) y devuelve un `obtenido` nuevo con `datosCarga` / `errorDatos` / `sinCenso` actualizados; la pantalla recalcula con él. Si solo falta el censo, `datosCarga.sinCenso === true` y el resultado sale marcado `parcial` (abajo); si faltan `cargadores.json` o `curva_carga.json`, `datosCarga` es `null` y `errorDatos` lleva el error.
+
+### `evaluarViaje(obtenido, ajustes, datosCarga, opciones)`: sin red
+
+```js
+evaluarViaje(obtenido, ajustes, datosCarga = obtenido.datosCarga, { secuencia } = {}) → Evaluacion   // síncrona, sin red, sin reloj, sin estado: mismas entradas, mismo resultado (deepEqual)
+
+Evaluacion = {
+  secuencia,                    // la de las opciones, tal cual: para pintar solo la última edición
+  ajustes,                      // ajustesEfectivos(...) de esta evaluación
+  parcial: boolean,             // datosCarga.sinCenso: el plan se hizo con la lista revisada sola (texto AVISO_SIN_CENSO)
+  trayectos: [Resultado],       // ida y, si hay, vuelta
+  avisos: string[],             // del viaje entero (p. ej. «La vuelta sale a las 12:00, antes de que termine la ida…»; con la llegada del PLAN de la ida, no la del trayecto sin paradas)
+}
+```
+Lanza `ErrorCalculo` (servicio `"entrada"`) solo por ajustes inválidos o masa por encima de la máxima («Quita equipaje u ocupantes»; desde el 17-dic-2026 la comprueba `validarAjustes` con `mensajeMasa`, y la pantalla la llama antes de pedir la ruta, así que un peso excesivo ya no deja el resultado en blanco); **que no haya plan no lanza nada: es un estado**. `datosCarga` se pasa como argumento (y no se lee de `obtenido` dentro) para poder sustituirlo (`reintentarDatos`, pruebas) sin tocar `obtenido`.
+
+#### `Resultado`: el único objeto que consumen tarjeta, mapa, gráfico, tabla y línea de órdenes
+
+```js
+Resultado = {
+  id: "ida" | "vuelta", de, a, por, km, salidaMs,
+  escenario: "previsto" | "exigente",          // con el que se ha planificado: ajustes.exigente ? "exigente" : "previsto"
+  estado: "sin_parar" | "justo" | "con_paradas" | "sin_plan" | "fallo_datos",
+  carga: "ninguna" | "recomendada" | "necesaria",
+  margen, llegadaMinPct,                        // los efectivos (llegadaMinPct = max(minimo, margen))
+  meteo: { fuente, orientativo, manual: { T, v, d, p } | null },
+  parcial: boolean,                             // este trayecto se planificó sin el censo
+  sinParar: { previsto: SinParar, exigente: SinParar },   // el trayecto SIN paradas en cada escenario, siempre, sea cual sea el estado
+  bateria: { salidaPct, minPct, kmMin, finalPct },        // con las paradas del plan (o sin paradas si no las hay)
+  paradas: [Parada],                            // [] salvo en `con_paradas`
+  tiempos: { conducirMin, conducirLentoMin, cargarMin, desvioMin, gestionMin, totalMin, salidaMs, llegadaMs },
+  coste: { euros, aproximado },                 // aproximado: alguna parada lleva precioAprox
+  energia: { consumidaKwh, cargadaKwh, facturadaKwh },
+  serie: Serie,                                 // para el gráfico
+  avisos: string[],                             // ruta + meteo de ESTA evaluación (frescos) + los del motor (p. ej. paradas a mano soltadas)
+  fijadas: { vigentes: [id], descartadas: [{ id, nombre, motivo, sustituidaPor? }] },
+  objetivoLlegadaPct: number | null,            // solo en la ida: a cuánto ha subido su llegada para que la vuelta pueda cargar en el destino (decisión A); null si no ha subido
+  topeUsado: 80 | 100 | null,
+  diagnostico: Diagnostico | null,              // solo en `sin_plan`
+  error: { servicio: "datos", mensaje } | null, // solo en `fallo_datos`
+  sim: { previsto, exigente },                  // `simular` de cada escenario sin paradas (de ahí salen la tabla de detalle y `tCondLentoH`, `kwh100`, `subidaM`…)
+  desglose,                                     // `desgloseConsumo` del escenario activo (con su dT y su viento)
+  otraPrioridad: OtraPrioridad | null,          // Plan 03: la otra opción de prioridad, si da un plan con otro número de paradas (abajo)
+  resumenTarjetas: { conTarjeta, sinTarjeta, ahorroEuros } | null,   // Plan 03: solo si el usuario tiene alguna tarjeta del catálogo y el trayecto tiene paradas
+}
+OtraPrioridad = { prioridad: "tiempo" | "paradas", paradas, minutosTotal, difMinutos, difParadas, ajustes: { prioridad } }   // difMinutos y difParadas = la otra opción MENOS ésta (con «tiempo» y 3 paradas: { prioridad: "paradas", paradas: 2, difParadas: -1, difMinutos: +8,6 })
+SinParar = { llega: boolean, minPct, kmMin, finalPct }   // llega = finalPct ≥ llegadaMinPct y minPct ≥ margen (con la tolerancia de hoy, 1e-9); los porcentajes pueden ser < 0 si no llega
+```
+
+**Escenarios.** `previsto` = la meteo tal cual; `exigente` = `ADVERSO` (5 °C menos y 10 km/h más de viento de cara, **también sobre el tiempo manual de 10 °C**). El interruptor es `ajustes.soloEsteViaje.exigente`. Por dentro `simular` sigue llamando `central` / `adverso`; en `Resultado`, pantalla y textos solo existen `previsto` / `exigente`. `simularEscenarios({ tramos, P, velocidad, meteo, salidaMs, soc0, masaKg, factorConsumo })` de `veredicto.js` devuelve `{ previsto, exigente }` (dos simulaciones; ninguna más: sin palancas ni «sal con N %»).
+
+**Estado** (de `e` = el escenario activo; `llega(e)` = `sinParar[e].llega`; `llega` y el plan usan **la misma regla**, así que `sin_parar` / `justo` ⇔ el plan tiene 0 paradas):
+
+| Estado | Cuándo | `carga` |
+|---|---|---|
+| `sin_parar` | `llega(e)` y (`e` es `exigente` o `llega(exigente)`) | `ninguna` |
+| `justo` | `e` es `previsto`, `llega(previsto)` y **no** `llega(exigente)` | `ninguna` |
+| `con_paradas` | no `llega(e)` y hay plan con ≥ 1 parada | `necesaria`; con `e = exigente` y `llega(previsto)`: `recomendada` |
+| `sin_plan` | no `llega(e)` y se intentó el plan y no existe | `necesaria` |
+| `fallo_datos` | no `llega(e)` y `datosCarga` es `null` (no se puede ni intentar el plan) | `necesaria` |
+
+Con `llega(e)` los datos de carga no hacen falta: un trayecto que se hace sin parar sale `sin_parar` / `justo` aunque falle la descarga de cargadores. Las dos cifras que dicen «Llegas sin parar, con 16 %» y «con tiempo exigente te quedarías corto» (o «con 10 %») son `sinParar.previsto.finalPct` y `sinParar.exigente`; el botón «Ver plan con tiempo exigente» escribe `{ exigente: true }` en `soloEsteViaje`. La etiqueta «CARGA RECOMENDADA · 1 parada (tiempo exigente)» sale de `carga: "recomendada"`.
+
+**`bateria`.** `con_paradas`: `salidaPct` = lo que sale; `finalPct` = `plan.llegadaPct`; `minPct` = el mínimo de **toda la serie con paradas** (puntos de ruta, llegada a cada cargador `llegaPct` —ya con la mitad del desvío de ida— y llegada) y `kmMin` su km. `sin_parar` / `justo`: los del `sim` del escenario activo. `sin_plan` / `fallo_datos`: los del `sim` activo sin paradas (el gráfico los dibuja cruzando el margen; **pueden ser negativos**, y ningún texto los imprime). **Ningún `*Pct` de un `Resultado` pasa de 100** (invariante que prueban las pruebas de aceptación 1 y 2); lo que hoy sale como «te faltaría 133 %» ya no existe.
+
+**`tiempos`** (minutos y milisegundos **sin redondear**; solo `vista.js` redondea): `conducirMin` = `sim.tCondH × 60` del escenario activo, `conducirLentoMin` el de `tCondLentoH`; `cargarMin`, `desvioMin`, `gestionMin` (10 por parada), `totalMin` y `llegadaMs` = los del plan (`plan.llegadaMs − plan.salidaMs = totalMin`, ver § Reloj del plan); sin paradas, `totalMin = conducirMin` y `llegadaMs = sim.llegadaMs`; con `sin_plan` / `fallo_datos`, `llegadaMs` es `null`. Los parciales que se leen («cargando 39 min») no tienen que sumar el total que se lee al minuto.
+
+#### `Parada` (la de `carga.js`, más lo nuevo)
+
+```js
+{ id,                 // el de siempre: "<id del cargador>" o "destino:<id>" (carga en el destino, primera de la vuelta). Las paradas a mano se identifican por este id
+  enDestino, cargador /* el objeto de datos: nombre, operador, potenciaKw, tomasCc, sinRevisar… */, nodo /* índice del nodo de la ruta */, km /* de la ruta */, desvioKm /* de ida y vuelta, 2 × 1,3 × distancia */, distanciaKm,
+  llegaPct /* en el cargador, ya con la mitad del desvío de ida */, salePct /* al salir del cargador, antes de la media vuelta de regreso */, sobre80,
+  antesPct, despuesPct,   // NUEVOS: el % por la RUTA justo antes de desviarse y justo después de volver a ella (abajo)
+  kwhBateria, kwhFacturados, minutosCarga, minutosDesvio, euros,
+  precio, precioFranja, precioRango, precioAprox, precioVariable,
+  llegadaMs, salidaMs,    // llegada al cargador y salida de él; null sin reloj
+  manual: boolean,        // NUEVO: está en `fijadas.vigentes` (la pidió el usuario); false = la propuso la app
+  // Plan 03: con qué se paga
+  conTarjeta: boolean,    // hay una tarjeta del usuario que vale en esta estación (y se usa su precio)
+  precioSinTarjeta,       // el precio de siempre de esa estación (el directo) para comparar; null si no hay
+  pago: { tarjeta: id | null, nombre: string | null, precioKwh: número | null, aprox: boolean, precioDeTarjeta: boolean },   // `precio` y `precioAprox` de la parada son `pago.precioKwh` y `pago.aprox`; `precioDeTarjeta` false con una tarjeta que vale pero no publica precio (Electromaps…): `precioKwh` es el directo del operador, aproximado, y la pantalla lo dice («con Electromaps · sin precio de tarjeta: pago directo ≈ 0,61 €/kWh») y mantiene la nota «Pago directo: precio aproximado»
+  // Plan B (§ «Plan B»): a dónde ir si este cargador falla al llegar. Ausente en la carga en el destino (`enDestino`) y en los Resultados que no llevan plan
+  planB: { id, cargador, km /* de la ruta */, distanciaKm /* km de ruta desde ESTA parada; negativo = atrás */, alcanceKm /* |distanciaKm| + desvioKm / 2: lo que se dice en pantalla */, desvioKm /* de ida y vuelta, como en la parada */, llegaPct /* en ese cargador */ } | null,   // null = ninguno al alcance
+  planBFiltros: ["potencia" | "tomas" | "redes" | "tarjetas"],   // solo con planB null y solo si hay alguno: los requisitos del viaje que, quitados, dejan un plan B (§ «Plan B»)
+}
+```
+Todas las demás reglas de la parada (10 min de gestión, cargadores a ≤ 3 km de la ruta, ≤ 10 km en el destino, desvío como recorrido de ida y vuelta, «lo justo» en cada parada, precio de la hora real de llegada) **no cambian** (§ Carga). Con `mitadPct = (desvioKm / 2) × (energía consumida / km del escenario) ÷ batería útil × 100`: `antesPct = llegaPct + mitadPct` y `despuesPct = salePct − mitadPct`; en la carga en el destino (`km` 0, nada recorrido antes), `antesPct = salidaPct`.
+
+#### `Serie` (lo que dibuja el gráfico: una curva por tramo entre paradas, con saltos verticales)
+
+```js
+serie = {
+  escenario,
+  tramos: [{ desdeKm, hastaKm, kmNodo: number[], socNodo: number[] }],   // conduciendo por la ruta: una entrada por tramo entre paradas (1 sin paradas; n + 1 con n paradas)
+  saltos: [{ parada: id, km, antesPct, llegaPct, salePct, despuesPct }],  // uno por parada, en orden de ruta
+  sinParar: { previsto: { kmNodo, socNodo }, exigente: { kmNodo, socNodo } },  // los de `sim` (mismas listas, sin copiarlas)
+}
+```
+**El eje x es el km de la ruta del trayecto** (la vuelta suma el de la ida al dibujar, como hoy); los km son los de los nodos (cada 250 m), así que `tramos[k].hastaKm` **coincide exactamente** con `km` de la parada `k` y `tramos[k+1].desdeKm` también. Cada `tramos[k]` empieza y acaba **en un nodo** con el % por la ruta: `tramos[0]` empieza en `(0, salidaPct)`; `tramos[k]` acaba en `(parada k).km` con `antesPct`; `tramos[k+1]` empieza ahí mismo con `despuesPct`; el último acaba en `(km total, finalPct)`. En cada parada el gráfico une, **en vertical y en el mismo km**, `antesPct → llegaPct` (el desvío de ida, hacia abajo) `→ salePct` (la carga, hacia arriba) `→ despuesPct` (el desvío de vuelta, hacia abajo); los cuatro valores están en el `salto`. Dentro de cada tramo el % es `socNodos(e, bateria, inicio)` de hoy (la energía neta por tramo `filas[i].e` no depende de la batería; solo el recorte a 100 %). En la carga en el destino, `tramos[0]` es el punto `(0, salidaPct)` (`desdeKm = hastaKm = 0`). **Sin paradas** (`sin_parar`, `justo`, `sin_plan`, `fallo_datos`) hay un solo `tramos[0]` con el `sim` del escenario activo y `saltos: []`. Con `sin_parar` / `justo` el gráfico dibuja las dos curvas de `sinParar` (como hoy); con paradas, solo la del escenario activo; en `sin_plan`, la del escenario activo, que cruza el margen. **Nada de la serie se redondea** (el gráfico redondea al pintar); todos los % de la serie están entre el margen y 100 salvo en `sin_plan` / `fallo_datos`.
+
+### Sin plan: causa comprobable y sugerencias ya probadas
+
+```js
+diagnostico = {
+  causa: "datos" | "filtro_sin_cargadores" | "sin_itinerario" | "bajo_margen_al_salir",
+  detalle: string,         // la variante, para el texto (abajo)
+  km?: number,             // solo con sin_itinerario / no_encadenan, y solo si el motor lo justifica (abajo)
+  kmSiguiente?: number,    // km del primer cargador candidato que ya no se alcanza desde `km`
+  filtros?: ["redes" | "potenciaMin" | "tomasMin" | "modoTarjetas"],   // solo con filtro_sin_cargadores: los filtros que, quitados, dejan candidatos
+  dependeDeIda?: true,     // la vuelta no tiene plan porque la ida no lo tiene (y no hay «salgo de vuelta con»)
+  socSalidaPct?, margen?,  // solo con bajo_margen_al_salir
+  sugerencias: [{ etiqueta, ajustes, resumen: { paradas, totalMin, finalPct } }],   // 0, 1 o 2
+}
+```
+
+| `causa` | `detalle` | Cuándo (nombre en `carga.js`) |
+|---|---|---|
+| `bajo_margen_al_salir` | `salida` | `soc0` de ese trayecto ≤ margen (la salida ya no cumple: «Sales con 18 %, por debajo de tu margen del 20 %»); se comprueba **antes** que las demás. En la vuelta, el `soc0` de la vuelta |
+| `datos` | `censo` | `datosCarga.sinCenso` y no hay plan con la lista revisada sola: **manda sobre `filtro_sin_cargadores` y `sin_itinerario`** (con el censo podría haberlo; la tarjeta ofrece «Reintentar»), no sobre `bajo_margen_al_salir` |
+| `filtro_sin_cargadores` | `redes` · `potencia` · `tomas` · `tarjetas` y las combinaciones unidas con `_` en ese orden (`redes_potencia`, `potencia_tomas`, `redes_tarjetas`…) | `sinPlan` con esas mismas palabras (`carga.js`): hay cargadores en la ruta, pero los filtros no dejan ninguno. `filtros` los nombra con las claves de ajuste (`redes`, `potenciaMin`, `tomasMin`, `modoTarjetas`); `tarjetas` es el modo «solo con mis tarjetas» |
+| `sin_itinerario` | `no_encadenan` | `sinPlan: "imposible"`: hay candidatos, pero ninguna cadena de paradas cumple las reglas |
+| `sin_itinerario` | `ruta_sin_cargadores` | `sinPlan: "sin_cargadores"`: ningún cargador a ≤ 3 km de la ruta aunque se aflojen potencia y cargadores en el sitio |
+| `sin_itinerario` | `destino_sin_cargadores` | `sinCargaDestino`: la vuelta necesita cargar en el destino y no hay cargador a ≤ 10 km |
+| `sin_itinerario` | `ida_sin_plan` (con `dependeDeIda: true`) | `sinPlan: "ida"` |
+| `sin_itinerario` | `ida_no_alcanza` | la ida no puede llegar con lo que pide la vuelta (decisión A, abajo) |
+
+**`km` solo si está justificado.** Con `no_encadenan`, `km` = el km (de la ruta) del **último cargador alcanzable desde la salida** por una cadena válida de paradas, y `kmSiguiente` = el del primer candidato posterior que no se alcanza desde él; salen de la propia búsqueda (`frontera` en el plan de `carga.js`). Si ningún cargador es alcanzable desde la salida, no hay `km`. Con cualquier otra causa no hay `km`.
+
+**Sugerencias.** Cada una es `{ etiqueta, ajustes, resumen }`: `ajustes` es un **parche plano** (`soloEsteViaje`: `aplicarSugerencia(ajustes, sugerencia)` lo mezcla ahí y nunca toca `general`) y **ya se ha comprobado que da plan** para ese trayecto (estado `sin_parar`, `justo` o `con_paradas`) **sin que ningún otro trayecto pase de tener plan a no tenerlo**. El motor prueba en silencio, de menor a mayor cambio, y muestra **como mucho 2**:
+
+| Paso | Parche | Etiqueta | Se prueba si |
+|---|---|---|---|
+| 1 | `{ redesAnadidas: [], redesQuitadas: [...redesPreferidas] }` | Todas las redes | hay redes elegidas (`redes` efectivo no vacío) |
+| 2 | `{ modoTarjetas: "flexible" }` | Con flexibilidad | `modoTarjetas` es `solo` y hay tarjetas |
+| 3 | `{ potenciaMin: 50 }` | Aceptar cargadores de 50 kW o más | `potenciaMin` > 50 |
+| 4 | `{ tomasMin: 1 }` | Aceptar sitios con un solo cargador | `tomasMin` > 1 |
+| 5 | `{ margen: 10 }` | Bajar el margen de seguridad al 10 % | `margen` > 10 |
+| 6 | `{ minimo: 0 }` | Llegar solo con el margen, sin mínimo | `minimo` > `margen` |
+| 7 | `{ exigente: false }` | Calcular con el tiempo previsto | `exigente` |
+| 8 | `{ velocidadRelativa: 90 }` | Ir al 90 % del límite | `velocidadRelativa` > 90 |
+| 9 | la combinación **acumulada** de los pasos que se aplican | Probar con estos cambios a la vez (+ lista breve) | ningún paso suelto da plan |
+
+Se muestran los dos primeros pasos 1-8 que dan plan, en ese orden; si ninguno da plan, el paso 9 («Probar con estos cambios a la vez») (un solo botón, si da plan); si tampoco, `sugerencias: []` y la tarjeta explica la causa sin botones. Las etiquetas son de este contrato (las pinta `vista.js` tal cual). Cada sugerencia lleva `resumen` (`paradas`, `totalMin`, `finalPct` del plan que daría) para mostrarla con su cifra. **No se sugiere subir la batería al salir** (no está en la escalera del plan).
+
+**Qué filtro se nombra (17-dic-2026).** `diagnostico.detalle` / `filtros` de «filtro_sin_cargadores» nombran el menor conjunto de filtros cuya retirada **da plan** (existe una cadena de paradas, `hayCadena`), no solo candidatos; si varios conjuntos del mismo tamaño dan plan, el que deja más cargadores; si ninguno da plan, el criterio de antes (el primero que da candidatos). Caso: redes Iberdrola + Repsol + IONITY, tarjeta Wenea, «Solo con mis tarjetas», Bilbao → Burgos 75 %, mínimo 20: antes «En las redes que has elegido no hay ningún cargador rápido» (quitar las redes dejaba un único cargador, en el origen); ahora «Con «Solo con mis tarjetas» no hay ningún cargador rápido de tus tarjetas en las redes que has elegido». Con «Llegar con al menos» = 100 y el último cargador alcanzable en el destino mismo, `no_encadenan` dice «Con estos ajustes no se puede llegar al destino con el 100 % que pides.» en lugar de «pasado el km 163 no se llega al siguiente cargador».
+
+### El margen es un parámetro
+
+`MARGEN_RUTA` (10) deja de ser una constante: `ajustes.margen` (10 | 15 | 20) llega a **todos** los sitios que hoy lo usan (`contrato.js`, `veredicto.js` —`falta(r, minimo, margen)`, `llega(r, minimo, margen)`—, `carga.js` —`planificar({ margen })`; llegada a cada cargador ≥ margen, al destino ≥ `max(minimo, margen)`—, `vista.js`, `grafico.js`, `calculo.js`, `formulario.js`, `index.html` y la línea de órdenes). No toca la física: la paridad con `calculadora.py` no cambia. **La batería no baja del margen en ningún punto**: salida, cada tramo, el desvío de ida al cargador (media vuelta), la llegada a cada cargador, el tramo tras cargar incluida la media vuelta de regreso (`despuesPct`), la llegada a la carga en el destino y el destino. El margen **también** manda en el estado: con margen 20 un trayecto que llega con 16 % ya no es `sin_parar`.
+
+**Carga junto al destino (decisión A, usuario, 16-dic).** Desaparece la excepción de `carga.js:267-272` (hoy la vuelta puede llegar a su cargador del destino por debajo del 10 %, hasta el 0 %): **la llegada al cargador del destino exige el margen** (`soc0 de la vuelta − mitadPct ≥ margen`). Para que la vuelta siga siendo posible, la ida **sube su objetivo de llegada** a lo que la vuelta necesita:
+1. Se planifica la ida con su objetivo de siempre (`llegadaMinPct`) → llegada `A0`.
+2. Con `socVuelta` fijado, **no hay nada que subir** (la vuelta es independiente y no ofrece carga en el destino).
+3. Si la vuelta, saliendo con `A0`, tiene plan (con o sin carga en el destino, ya con la regla nueva), se queda así: `objetivoLlegadaPct = null`.
+4. Si no, `S*` = la **menor llegada de la ida** en `(A0, 100]` con la que la vuelta tiene plan (la vuelta es monótona en su salida: cuanto más sale, más posible; se admite bisección o fórmula cerrada, con tolerancia de 0,1 puntos **redondeando hacia arriba**, y tiene que caber en el presupuesto de 1 s). Se vuelve a planificar la ida con `objetivoLlegada = S*` (la última parada carga lo justo para llegar con S*; con los topes de siempre, 80 y, solo si hace falta, 100 %) y se evalúa la vuelta con **la llegada real** de esa ida. `ida.objetivoLlegadaPct = S*`.
+5. Si no existe `S* ≤ 100`, la vuelta queda `sin_plan` con la causa normal vista **desde `A0`** (no hay forma de subir la ida que lo arregle). Si existe pero la ida no puede llegar con `S*` (no hay plan de ida con ese objetivo), la ida **conserva el plan con `A0`** y la vuelta queda `sin_plan`, `sin_itinerario`, detalle `ida_no_alcanza`.
+Esto arregla también las vueltas «falsamente imposibles» en destinos rurales (el primer cargador de vuelta a 30 km: la ida llega con la carga que hace falta para alcanzarlo). *Antes (hoy, motor actual, Bilbao → Catedral de Barcelona, 95 %, ida y vuelta con vuelta a las 17:00):* la ida acaba con 10,0 % y la vuelta llega al cargador del destino (Marina Vela Capitania, desvío 5,4 km) con **9,2 %**, por debajo del margen; es lo que la decisión A prohíbe, no un resultado esperado.
+
+### Paradas a mano: un conjunto fijado por trayecto
+
+`soloEsteViaje.fijadas = { ida: [id], vuelta: [id] }` (ids de estación tal cual: `"<id>"` o `"destino:<id>"`). Es un **conjunto** (el orden de entrada no importa; el motor las ordena por su posición en la ruta), no una lista entera de paradas: hoy, si una parte deja de valer se pierde todo (`carga.js:543-550`). Vive solo hasta el próximo «Calcular» (como el resto de `soloEsteViaje`). Helpers puros en `ajustes.js`: `fijarParada(ajustes, trayecto, idNuevo, idReemplazada?)` (añade `idNuevo`; quita `idReemplazada` si era manual) y `soltarParada(ajustes, trayecto, id)` (= el botón «Automática»). «Cambiar» **es** `fijarParada` con la alternativa elegida y recalcular: no hay otra ruta.
+
+Reglas del planificador (`planificar({ fijadas })`: ids de un trayecto; el motor lo llama con las de `ajustes`):
+1. Se planifica **por tramos obligados**: salida → fijada 1 → … → fijada n → destino; entre dos obligadas puede haber paradas automáticas (0 o más), con el criterio de siempre (menor puntuación, desempates, tope 80/100 de § Carga). Cada fijada se alcanza con el margen y desde ella se sale con «lo justo» para el siguiente punto obligado o automático.
+2. Una fijada vale si es candidata con los filtros efectivos (`redes`, `potenciaMin`, `tomasMin`, y con «solo con mis tarjetas», que una de ellas valga ahí) y existe cadena que la alcance con el margen. **Si deja de valer, se descarta** y la parada se sustituye por la propuesta de la app: sale en `Resultado.fijadas.descartadas` con su `motivo`.
+3. **Si el trayecto ya llega sin parar** (en el escenario activo), no hay paradas: las fijadas se sueltan (`motivo: "innecesaria"`) y se avisa en `Resultado.avisos`.
+4. **Si dos fijadas chocan** (no caben juntas: misma posición, o no se alcanza la segunda desde la primera), se procesan **en el orden de la ruta** y se conserva la primera que cabe; la otra sale descartada con `motivo: "choque"` y `sustituidaPor` = el id de la conservada, y se avisa cuál se sustituye.
+5. `motivo` ∈ `"filtro"` (ya no es candidata con los filtros o no está en los datos), `"inalcanzable"`, `"innecesaria"`, `"choque"`. El motor **no modifica** el conjunto que recibe: devuelve `fijadas.vigentes` y `descartadas`; la pantalla quita las descartadas de su estado después de decirlo (una vez).
+6. Cada parada de `Resultado.paradas` lleva `manual: id ∈ vigentes`. Cambiar a mano una parada de la ida cambia la llegada de la ida y, con ella, la vuelta: como `evaluarViaje` evalúa el viaje entero, **la vuelta se recalcula siempre desde la llegada real del plan de la ida** (con sus fijadas propias si aún valen).
+7. `alternativasDeParada(obtenido, ajustes, datosCarga, id, indice)` → `[{ id, cargador, km, desvioKm, precio, precioFranja, precioRango, precioAprox, precioVariable, enDestino, resultado }]`: los cargadores que, fijados en lugar de la parada `indice` del trayecto `id`, son el plan que sale al elegirlos. **Desde el 17-dic (decisión del usuario: «todo el viaje debería recalcularse»):** para cada cargador del tramo (entre la parada anterior y la siguiente, o el destino; los 30 más cercanos a la parada) se fija en lugar de esa parada y se recalcula el viaje entero con las reglas de siempre (prioridad; tope del 80 %, y más solo si ahorra más de 5 min frente a otro plan); vale si el plan lleva ese cargador y ya no lleva el de antes, y si es una parada de verdad: se llega con el 50 % o menos y se cargan al menos 20 puntos (usuario, 17-dic: fuera las paradas a poco de salir con la batería alta). Se dan los 8 que llegan antes. Campos añadidos: `replanifica: { paradas, antes, cambian: [cargador], difMinutos }` (qué otras paradas cambian, cuántas son y cuánto se llega antes o después) y `cargaMas: { cargador, pct } | null` (la parada que obliga a cargar por encima del 80 % **donde el plan de partida no lo hacía**: si ese cargador ya cargaba por encima del 80 % en el plan de partida, no es una novedad y no sale; 17-dic-2026). **Sin el gemelo (17-dic-2026):** no se ofrece como alternativa el cargador del mismo operador a ≤ 1 km del sustituido (`esGemelo`, la misma regla que el plan B con `PLAN_B_MISMO_OPERADOR_KM`: Gallur M.D ↔ Gallur M.I, Sobradiel, Montblanc). **Coste:** los cargadores se prueban «en ligero» (sin desglose ni plan B, que no entran en la clasificación) y solo los 8 que se ofrecen se vuelven a evaluar enteros (con desglose y plan B): mismo resultado que antes (comprobado con la copia anterior en 24 casos de ida e ida y vuelta) en ≈ 290-370 ms en lugar de ≈ 590-690. **Ida y vuelta (17-dic-2026):** cada candidato recalcula los dos trayectos con la regla de la llegada de la ida (once llegadas, cada una con su plan de ida y de vuelta), así que «Cambiar» costaba 7-11 s por parada de Barcelona IV; ahora ≈ 0,3-0,8 s en Node de escritorio (ida ≈ 0,3-0,45 s, vuelta ≈ 0,65-0,8 s; solo ida ≈ 70-120 ms) con **exactamente el mismo resultado** (comparado con la versión anterior en 500 evaluaciones y en las cinco paradas con varios ajustes). Cómo, sin cambiar ninguna regla: (1) dentro de UNA llamada de `alternativasDeParada` se guarda lo que no cambia de un candidato a otro (los planes de cada trayecto por paradas a mano, batería de salida y llegada pedida; las simulaciones por batería de salida, con sus avisos de meteo; la curva escalada; la sesión de la vuelta de la regla de la llegada), y `preparar` acepta `compartido`: candidatos, tablas del tramo y tramos entre candidatos de un mismo escenario; (2) la tabla del tiempo de carga (`tablaG`) se comparte entre contextos; (3) la búsqueda por capas guarda los costes por tramo en vectores, toma de cada grupo de tramos el mejor por prefijo de batería de llegada (mismo desempate: gana la parada anterior más baja) y separa los tramos al destino, que son lo único que depende de la llegada pedida: las capas hasta cada parada se calculan una vez por (paradas a mano, batería de salida, tope) y sirven a las once llegadas de la ida. Prueba: «Cambiar» en ida y vuelta (las cinco paradas) y su rendimiento (< 2,5 s con holgura, en `tests/plan03_motor.test.mjs`). `resultado` es el `Resultado` de ese trayecto con esa parada elegida: idéntico a lo que da «Cambiar» (prueba en `tests/plan03_motor.test.mjs`). Antes se exigía el mismo número de paradas y el mismo tope, y una parada como Fraga con potencia mínima de 100 kW se quedaba sin alternativas. Se calcula bajo demanda (al abrir «Cambiar»), no en cada evaluación.
+
+### Ida y vuelta
+
+- La vuelta **parte de la llegada del plan de la ida** (`ida.bateria.finalPct`, escenario activo), **nunca** de la simulación sin paradas (hoy `veredicto.js:113-118`). Si la ida no necesita paradas, es el `finalPct` de su `sim`.
+- Con `socVuelta` (decisión de 11-dic, sin cambios): la vuelta sale con N, es independiente de la ida (se planifica aunque la ida no tenga plan, y cambiar una parada de la ida no la recalcula), no ofrece carga en el destino y no cuenta la energía ni el coste de esa carga (`NOTA_CARGA_PROPIA`).
+- **Llegada de la ida = la de menor tiempo total (decisión del usuario, 17-dic-2026; sustituye a «la MENOR llegada con la que la vuelta tiene plan» de § «Carga junto al destino»).** Sin `socVuelta`, si la ida tiene plan (`con_paradas` o `sin_parar`) y la vuelta no llega sin parar desde donde la deja, `evaluarViaje` prueba las llegadas de la ida `L = A, A + 1, …, A + 10` puntos (`PASO_LLEGADA` = 1 y `SUBIDA_LLEGADA_MAX` = 10, en `calculo.js`; no se pasa de 100), con `A` = la llegada natural del plan de la ida si la vuelta ya tiene plan desde ella y, si no, la MENOR con la que lo tiene (`S*`); cada `L` replanifica la ida con `objetivoLlegada = L` (salvo `L = A` natural) y la vuelta con la llegada real de esa ida, y se queda la de **menor `tiempos.totalMin` de ida + vuelta** (la cuenta del planificador, gestión de cada parada incluida); a igualdad (< 0,000001 min), la `L` más baja. Respeta margen y «Llegar con al menos» como siempre. `ida.objetivoLlegadaPct` = la `L` elegida (null si es la natural). Caso de referencia: Bilbao ↔ Barcelona, margen 10: la ida llega con el 16,3 % (antes 10,3 %), la vuelta tiene 3 paradas, ninguna de menos de 20 puntos de carga, y ida + vuelta pasa de 848,8 a 835,5 min. Probado en `tests/plan02_motor.test.mjs` («ida y vuelta: la vuelta parte del plan de la ida…»). Coste: ≈ 11 planificaciones de ida y de vuelta más (Barcelona ida y vuelta, ≈ 220 ms).
+- Sin `socVuelta` y con la ida `sin_plan` o `fallo_datos`: la vuelta es `sin_plan` con `dependeDeIda: true`.
+- `sinParar` de la vuelta parte, en cada escenario, de la llegada del plan de la ida **del escenario activo** (la misma para los dos): si la ida es `sin_parar` / `justo`, cada escenario de la vuelta parte del `finalPct` de ese escenario en la ida.
+- La hora de salida de la vuelta es `ajustes.viaje.vueltaMs`. **La hora de vuelta** es un ajuste de «Más ajustes» y no pide red mientras sea el mismo día (o la previsión).
+
+### Parada solo para el mínimo, casi en el destino (usuario, 17-dic-2026)
+
+Si, en el escenario del plan, el trayecto sin parar **nunca baja del margen** (`sinParar[e].minPct ≥ margen`) y solo la llegada queda por debajo de «Llegar con al menos» (`sinParar[e].finalPct < minimo`), y el plan que se habría hecho tiene **una sola parada** (no de carga en el destino) a **≤ `PARADA_MINIMO_CERCA_KM` = 15 km de ruta del destino** (`contrato.js`), **no se para**: el `Resultado` es `estado: "sin_parar"` (`carga: "ninguna"`, `paradas: []`) y su `avisos` lleva, exacto, «Llegas con el 17 %, por debajo de tu mínimo del 20 %: carga al llegar; hay un cargador a 4 km del destino.» (cifras redondeadas como el resto: la llegada hacia abajo; los km = los que faltan por la ruta hasta ese cargador + su desvío de ida, `desvioKm / 2`, mínimo 1; el cargador es el que habría elegido el plan). No vale con paradas a mano ni cuando la ida sube su llegada para la vuelta (`objetivoLlegada`). En ida y vuelta, la vuelta sale con lo que llega la ida sin parar. Caso de referencia: Bilbao → Burgos, 75 %, mínimo 20: antes «Burgos, Parque Comercial Arlanzón · km 158,8 de 163 · 17,7 → 20,8 % · 0,9 min»; ahora sin paradas y el aviso. Probado en `tests/plan02_motor.test.mjs` («parada solo para el mínimo…»).
+
+### El tope del 80 % y del 100 %, exactamente como hoy
+
+El plan carga hasta el 80 % (`TOPE_CARGA`); si no hay plan así, hasta el 100 %; y el de 100 % **gana también** si mejora por más de `MARGEN_EMPATE_MIN` (5 min) la puntuación (`puntuacion(plan, penalizar)`; con las prioridades del Plan 03, § «Plan 03»): `elegirPlan` (`carga.js`, interna). **Con la prioridad «tiempo» (usuario, 17-dic-2026) el plan que pasa del 80 % también gana si tiene MENOS paradas y llega antes (aunque sea por menos de 5 min)**; con «paradas» no cambia. Caso: Bilbao → Barcelona, 100 %, 110 % de velocidad, mínimo 20, «tiempo»: antes 3 paradas (Fontellas, Sobradiel, Vinaixa; 388,3 min) y la línea «Con menos paradas: 2 en vez de 3, llegas 3 min antes»; ahora 2 paradas (Fontellas y Fraga, esta al 84 %; 385,7 min) y esa línea no sale. Probado en `tests/plan02_motor.test.mjs` y `tests/carga.test.mjs`. Con tope 100 las paradas que pasan del 80 % llevan `sobre80` y el resultado `topeUsado: 100`. «Lo justo» en cada parada y el desempate (menos paradas del censo, luego menos paradas, luego tiempo, luego precio) no cambian. **La optimización de la fase 1 «no buscar tope 100 % cuando el de 80 % ya tiene 1 parada» solo se acepta si las pruebas de equivalencia (aceptación 4 y la comparación de planes de `carga.test.mjs`) dan exactamente el mismo plan que sin ella**; si no, no se hace.
+
+### Solo vale la última edición, y rendimiento
+
+- Cada `obtenerViaje` y cada `evaluarViaje` devuelven la `secuencia` que recibieron. **La pantalla lleva un contador**: cada edición (pulsación de botón, o campo de texto 250-300 ms después de teclear / al pulsar Enter o salir del campo) abre un número nuevo; **solo se pinta un resultado cuya `secuencia` es la última abierta**. Mientras tanto, el plan que había se ve atenuado como «recalculando». Si llegan dos cambios seguidos, solo se pinta el del último. Lo mismo para una obtención con red y el «Reintentar» del censo.
+- **Recalcular no pide red:** con el mismo `obtenido`, cambiar batería, hora (según `necesitaRed`), velocidad, mínimo, exigente, margen, coche o preferencia, abrir alternativas, fijar o soltar una parada y `reintentarDatos` hacen **0 peticiones** de ruta, altitud y meteo (y de censo, salvo el propio `reintentarDatos`); `evaluarViaje` termina en **menos de 1 s** en un perfil de móvil fijado (en ida, ida y vuelta y abriendo alternativas). Medido el 17-dic-2026 en Node de escritorio, solo y con toda la batería a la vez: ida ≈ 15 ms, ida y vuelta ≈ 220-255 ms, alternativas ≈ 290-370 ms (antes 590-690 ms solo y 1.010-1.050 ms en la batería); la prueba pide < 1.000 ms y queda con holgura de ≈ 2,5×.
+- Velocidad (fase 1): los cargadores cercanos de cada ruta se calculan **una vez por obtención** con el filtro más abierto (50 kW, 1 cargador) y luego se filtra: `indexarCercanos(tramos, cargadores) → indice` y `cercanos` / `preparar` leen de él (la forma de salida de `cercanos` no cambia).
+
+### Textos (`vista.js`) que la pantalla puede dar por hechos
+
+La pantalla no compone frases con cifras; llama a estas funciones, que son puras y devuelven texto ya redondeado (únicos que redondean; `NB` entre cifra y unidad como hoy). Fase 2 puede **añadir** campos, no cambiar ni quitar estos:
+
+| Función | Devuelve |
+|---|---|
+| `textosResultado(resultado, efectivo)` | `{ titulo, etiqueta, resumen, notaEscenario, salida, paradas: [textoParada…], llegada, justo: { aviso, boton: { texto, ajustes } } \| null, sinPlan: { mensaje, botones: [{ texto, ajustes }] } \| null, falloDatos: { mensaje, boton } \| null, aviso: string[], desglose: { meteorologia, porQue } }` |
+| `textoPlanB(planB)` · `textosResultado(…).paradas[k].planB` | `{ texto, aviso }`: «Si este falla: Fontellas, IONITY Tudela Sur (IONITY) · a 4 km · llegas con el 18 %» (por detrás, «4 km atrás»; a menos de 1 km, «a menos de 1 km»; `llegas con` redondea hacia abajo), o, con `planB === null`, `{ texto: TEXTO_PLAN_B_NINGUNO = «Si este falla, no hay otro cargador al alcance: conviene llegar con más batería.», aviso: true }` (la pantalla lo pinta con los colores de aviso); con `planB` ausente, `null` (no se dice nada) |
+| `notasDelResultado(evaluacion)` | las notas que salen **una sola vez** bajo las tarjetas: precios aproximados, cargadores sin revisar, precio variable, censo parcial, nota de carga propia |
+| `tablaDetalle(resultados, efectivo)` | la tabla alineada con el plan: paradas y tiempo cargando, energía cargada y coste, batería al llegar **del plan** (nunca «no llega» en rojo si hay plan) |
+| `descripcionGrafico(resultados, efectivo)` · `definicionVeredicto(efectivo)` | texto alternativo del gráfico y definición de estados, con «tiempo exigente» y el margen elegido |
+
+`etiqueta` = «Carga necesaria · 2 paradas» / «Carga recomendada · 1 parada (tiempo exigente)» / «Llegas sin parar» / «Sin plan» / «No se pudieron cargar los cargadores»; `resumen` = «Viaje 6 h 36 min (cargando 39 min) · ≈ 51 € · llegas hacia las 14:35 con 10 %»; `notaEscenario` = «Calculado con el tiempo previsto.» o con el exigente. Los `ajustes` de cada botón son parches de `soloEsteViaje` (los de `sugerencias`, o `{ exigente: true }` en `justo`). `textoParada` y `textoTotales` no cambian de forma. Los botones «Reintentar» de `fallo_datos` y de `parcial` llaman a `reintentarDatos`.
+
+**Arreglos de texto y de pantalla del 17-dic-2026.** `textoPlanB(planB, { filtros, efectivo })`: la distancia es `alcanceKm`, y sin plan B por los requisitos del viaje el texto cambia (§ «Plan B»). `textoAlternativa`: «1 parada en vez de 2» (singular con 1; `numeroParadas`). La parada con una tarjeta sin precio publicado dice «con Electromaps · sin precio de tarjeta: pago directo ≈ 0,61 €/kWh» y `notasDelResultado` conserva `NOTA_DIRECTO` (§ `Parada.pago.precioDeTarjeta`). Con «Llegar con al menos» = 100 y el último cargador alcanzable en el destino, `no_encadenan` dice «Con estos ajustes no se puede llegar al destino con el 100 % que pides.». Los textos de «sin plan» por filtros distinguen «de tus tarjetas» cuando hay redes elegidas y «solo con mis tarjetas» a la vez. En la pantalla, la etiqueta «Elegida por ti» y el pago de cada parada van precedidos de un espacio (un lector de pantalla leía «sin revisarElegida por ti»); el campo «Velocidad máxima» marca su propio campo si está fuera de 30-200 km/h (`enRango`, como la velocidad relativa); y «Calcular» valida los ajustes, la masa máxima incluida, antes de pedir ruta, altitud o meteo (`validarAjustes`), de modo que un error de entrada no vacía el resultado que hay en pantalla.
+
+### Plan 03: la carga se elige por viaje (redes, prioridad, tarjetas)
+
+Decisiones del usuario 10-14 (16-dic-2026). Lo que dice esta sección **manda sobre** «Dónde cargas» / «Cómo pagas», «Paradas» (`menosParadas`) y la pregunta del pago de las secciones de arriba, que ya no existen. Probado en `tests/plan03_motor.test.mjs` (Barcelona grabada, con las tarjetas de PRUEBA de `tests/casos/plan02/tarjetas_prueba.json`, nunca el catálogo real) y en `tests/carga.test.mjs`, `tests/cli_plan02.test.mjs`.
+
+**Prioridad** (`viaje.prioridad`; definiciones exactas). Se elige entre los planes con una **puntuación** y se muestra siempre el tiempo real (10 min de gestión por parada, nada de penalizaciones):
+- **`tiempo`** (por defecto): el plan que llega antes. Es exactamente el «rápido» de antes: puntuación = `minutosTotal`; los planes a `MARGEN_EMPATE_MIN` (5 min) o menos del mejor se desempatan con menos paradas del censo, luego menos paradas, luego tiempo, luego euros.
+- **`paradas`**: el plan con **menos paradas**; entre los que tienen ese número, el más rápido (desempate: menos paradas del censo, luego euros).
+- **Tope 80 / 100 %** (coherente con la prioridad): se calcula el mejor plan con tope 80 y el mejor con 100. Con `tiempo`, el de 100 gana solo si su puntuación es menor que la del de 80 en **más** de 5 min. Con `paradas`, gana el de menos paradas; con las mismas, la misma regla de los 5 min. Si solo existe uno, ese.
+- **`Resultado.otraPrioridad`**: el plan que daría la otra prioridad (con las mismas redes, tarjetas, filtros y paradas a mano). Es `null` si el plan es el mismo o **si tiene el mismo número de paradas** (no hay nada que ofrecer: «Es a la vez el más rápido y el de menos paradas»). Si no es `null`: `{ prioridad, paradas, minutosTotal, difMinutos, difParadas, ajustes: { prioridad } }`; `ajustes` es un parche de `soloEsteViaje` (`aplicarSugerencia`) que da exactamente ese plan. `carga.js` lo devuelve como `otra: { prioridad, paradas, minutosTotal, ids }`.
+
+**Tarjetas** (`datos/tarjetas.json`, lo escribe quien mantiene el catálogo; `cargarDatosCarga` lo lee como `datosCarga.tarjetas`). Formato: `{ version, actualizado, nota, tarjetas: [{ id, nombre, tipo, redes: "todas" | [nombre de red], excluye?: [nombre de red], precios: { porDefecto: ENTRADA | null, porRed: { red: ENTRADA }, aprox?: boolean }, cuota, nota?, fuente, fecha }] }`, con ENTRADA = un número €/kWh, un precio por horas (`{ porHora: [...] }`, ver § Precios por hora) o `{ tramos: [{ desdeKw, precio, aprox? }], aprox? }` (un precio que vale solo para una potencia; `precio` es un número o un precio por horas). Un fichero que falta, falla o no es del formato = **no hay tarjetas** (sin error, sin aviso de «censo»); una tarjeta mal formada o con id repetido se tira sola (`tarjetasValidas(fichero)`, que da la lista de las buenas). Los ids que el usuario guarda en `general.tarjetas` y no están en el catálogo se ignoran en silencio.
+- **Valida** en una estación si alguna de sus redes está en `redes` (o `redes === "todas"`) y no está en `excluye` (`tarjetaValeEn(tarjeta, c)`; `redesDondeVale` da cuáles). `excluye` lista las redes donde una tarjeta de itinerancia no vale: **Tesla en todas** (los Supercargadores se pagan en la app de Tesla) y, en la tarjeta Toyota, los operadores de `operadores.json` con `aceptaToyota: false` (Tesla, Carrefour, BSM, Galp, Plenoil, Prio Recharge, Bonpreu; una prueba lo cruza). Una estación sin operador conocido solo vale para «todas». **La validez de las tarjetas de itinerancia se da por buena según lo que dice cada emisor** (nota del catálogo). Una red del catálogo que no exista en los datos (p. ej. un operador que un censo nuevo renombró) no casa con ninguna estación y no es un error: `tests/tarjetas.test.mjs` solo avisa si el censo de hoy no la trae.
+- **Precio**: `porRed[red] ?? porDefecto` entre las redes de la estación donde vale; con varias, el más barato (`precioTarjetaEn(tarjeta, c)` → `{ tarifa, aprox }`; `tarifaTarjeta` da solo la tarifa; una tarjeta `todas` en una estación sin red usa `porDefecto`). **Por potencia:** en una ENTRADA con `tramos` vale el de mayor `desdeKw` que no pase de la potencia de la estación (`potenciaKw`; sin potencia conocida, el de menor `desdeKw` y aproximado; por debajo del primero, sin precio). **Aproximado** (`aprox: true`): si lo dice el tramo, la ENTRADA o `precios.aprox` (un «desde», o un precio que la fuente no ata a la potencia de la estación); con `aprox` el texto de la parada, el total y la línea de órdenes llevan «≈». Una tarjeta que **vale pero cuyo precio no se conoce** (`null`) se cuenta como válida y usa el precio directo de siempre marcado aproximado.
+- **En cada parada**: de las tarjetas del usuario que valen, **gana la de precio más bajo**; `pago = { tarjeta, nombre, precioKwh, aprox }` (`aprox: false` con el precio exacto de una tarjeta, `true` si el de la tarjeta es aproximado). Si no vale ninguna, el precio directo de siempre, aproximado como hasta hoy, y `pago.tarjeta = null`. `Parada.precio` y `precioAprox` son los de `pago`; `precioSinTarjeta` es el directo, para el ahorro. `Resultado.coste.aproximado` solo es `true` si alguna parada lo es.
+- **`modoTarjetas: "solo"`** con al menos una tarjeta: filtro duro, solo cuentan las estaciones donde vale alguna tarjeta del usuario (también el destino, las alternativas y las paradas a mano). Si no hay plan, `sin_plan` con `filtro_sin_cargadores` / `detalle: "tarjetas"` (o la combinación con `redes`) y la sugerencia «Con flexibilidad». Sin tarjetas, «solo» no filtra nada.
+- **`modoTarjetas: "flexible"`** (por defecto), con tarjetas: **al ELEGIR** entre planes, cada parada sin tarjeta válida cuenta `PENALIZACION_TARJETA_MIN` = 10 min más (en la búsqueda y en `puntuacion(plan, true)`), de modo que una opción con tarjeta algo más lenta gana. **Y el plan elegido nunca tiene más paradas** que el mejor plan que se elegiría ignorando las tarjetas (con la misma prioridad). El tiempo que se muestra es siempre el real.
+- **Sin tarjetas** (`general.tarjetas` vacío, o ninguna del catálogo): los planes son **idénticos bit a bit** a los de antes del Plan 03 (la prueba compara el `Resultado` entero).
+- **`Resultado.resumenTarjetas`**: `{ conTarjeta, sinTarjeta, ahorroEuros }` con el número de paradas pagadas con tarjeta y sin ella, y `ahorroEuros` = Σ `kwhFacturados × (precioSinTarjeta − precio)` de las paradas con tarjeta, redondeado a céntimos (puede ser ≤ 0 si el precio de la tarjeta no mejora el directo; nunca se inventa). `null` si el usuario no tiene ninguna tarjeta presente en los datos o el trayecto no tiene paradas.
+
+**`carga.js`.** `preparar` y `planificar` reciben `prioridad`, `redes`, `tarjetas` (objetos del catálogo, ya filtrados por los del usuario) y `modoTarjetas`; un valor fuera de lista lanza `Prioridad: «x» no es ninguna de las opciones (…)` / `Tarjetas: …`. `pago` sigue existiendo como parámetro interno del precio directo (`calculo.js` pasa siempre `"directo"`). Exporta además `redesDeCargador`, `enRedes`, `redesDeLista`, `tarjetaValeEn`, `tarifaTarjeta`, `infoPrecio`, `puntuacion(plan, penalizar = false)`, `mismoOperador`, `esGemelo`, `filtrosPlanB` y `planesB`; **`elegirPlan` y `buscarPlan(ctx, preferir)` son internos de `carga.js` y no se exportan** (se llega a ellos por `planificar` / `sesionPlan`). `sinPlan` ∈ `"sin_cargadores"` | `"imposible"` | `"ida"` | `"pago"` | las palabras de los filtros unidas con `_` en el orden `redes`, `potencia`, `tomas`, `tarjetas` (`"redes"`, `"potencia_tomas"`, `"redes_tarjetas"`…). Los planes se calculan una vez por parámetros (`cachePlanes`, que se vacía al fijar parada o batería); con tarjetas en modo «flexible» el motor hace una búsqueda más (la de referencia sin tarjetas): Barcelona se reevalúa en **menos de 200 ms** en todos los casos probados (`tests/plan03_motor.test.mjs` § rendimiento, tope 1 s).
+
+**Línea de órdenes.** `--redes "Iberdrola,Repsol"` (redes preferidas), `--tarjetas "id1,id2"`, `--solo-tarjetas` (solo con `--tarjetas`: error si no), `--prioridad tiempo|paradas`. Los nombres de red y los ids se comparan con los datos sin mirar mayúsculas ni tildes y se escriben con su forma canónica (`canonizarAjustes(ajustes, datosCarga)`); uno que no existe es un error que lista las 12 redes mayores o los ids de tarjeta. `--paradas rapido|equilibrado|minimas` sigue aceptándose y se convierte (`minimas` → `paradas`; las otras → `tiempo`). **`--pago` se retiró**: lanza `--pago ya no existe: elige las redes con --redes "Iberdrola,Repsol" y las tarjetas que tienes con --tarjetas "id1,id2" (y --solo-tarjetas).` `imprimirResultado` añade, por parada, `Pago con <tarjeta>: 0,40 €/kWh` (o `Pago directo: ≈ 0,65 €/kWh`), la línea de la otra prioridad («Con menos paradas: 2 en vez de 3, llegas 9 min más tarde.» / «Con menos tiempo: 3 paradas en vez de 2, llegas 9 min antes.», o «Es a la vez el más rápido y el de menos paradas.») y, con tarjetas, «Con tarjeta: 2 de 2 paradas · ahorras ≈ 21,70 €». La cabecera dice Margen · Redes · Prioridad · Tarjetas. Los botones de «sin plan» salen como la opción que se quita (`(sin --redes)`, `(sin --solo-tarjetas)`).
+
+**Para la pantalla** (nombres exactos): `redesDeDatos(datosCarga)`, `redesEfectivas(preferidas, anadidas, quitadas)`, `ajustesGuardadosDe`, `guardadoDeAjustes`, `PRIORIDADES`, `MODOS_TARJETAS`, `MAX_REDES_PREFERIDAS`, `MAX_REDES_ANADIDAS`, `datosCarga.tarjetas`, `Resultado.otraPrioridad` (con `ajustes` listo para `aplicarSugerencia`), `Resultado.resumenTarjetas`, `Parada.pago` / `conTarjeta` / `precioSinTarjeta`.
+
+### Plan B de cada parada (usuario, 17-dic-2026)
+
+La mayoría de los cargadores propuestos son del censo oficial, «sin revisar»: nadie sabe si funcionan. Para no llegar a ciegas, cada parada trae `planB`: el cargador al que ir **si este falla al llegar**. Lo calcula `planesB(plan, args)` de `carga.js` (con `args` = los de `planificar`) y `evaluarViaje` lo pone en cada `Parada` de un `Resultado` con paradas (menos en la carga en el destino, que no lo lleva).
+
+- **Situación:** se está en el cargador averiado con la batería con la que se llega a él (`llegaPct`, ya con la media vuelta de desvío de ida) y **sin cargar**; se sale a la ruta (la otra media vuelta del desvío de esta parada) y se va al candidato. Se usa el escenario del plan (previsto o exigente) y la energía por tramo del trayecto, desvíos incluidos como en el motor (`mitadKwh`).
+- **Candidatos:** exactamente los del planificador (`preparar`: ≤ 3 km de la ruta, con precio, potencia mínima, cargadores en el sitio, redes y «solo con mis tarjetas» del viaje), **menos** el propio cargador, **menos** su sitio (otro cargador a ≤ 150 m, `PLAN_B_MISMO_SITIO_KM`, o del mismo operador a ≤ 1 km, `PLAN_B_MISMO_OPERADOR_KM`: el gemelo del otro sentido de la autovía, que comparte la avería de red y al que no se llega sin dar la vuelta) y menos los de la carga en el destino; desde **10 km de ruta por detrás** de la parada (`PLAN_B_ATRAS_KM`) en adelante.
+- **Qué se elige:** el que se alcanza antes = menor (km de ruta desde la parada, en valor absoluto, + su desvío de ida: `desvioKm / 2`), entre los que se alcanzan con **al menos el 3 %** al llegar (`PLAN_B_LLEGADA_MIN_PCT`) sin bajar de él en ningún punto del camino. A igual alcance, gana el de la lista revisada y, si no, el primero por orden de ruta. Hacia delante, la energía es la del trayecto (`simTramo`); hacia atrás la energía de ir en sentido contrario no se modela y se usa el consumo medio del escenario por los km de vuelta (`kwhKm`).
+- **Resultado:** `{ id, cargador, km, distanciaKm, alcanceKm, desvioKm, llegaPct }`, con `distanciaKm = km del plan B − km de la parada` (negativo = atrás), `alcanceKm = |distanciaKm| + desvioKm / 2` (es lo que se dice en pantalla: «a 6 km», «4 km atrás»; «a menos de 1 km» solo si `alcanceKm < 1`) y `llegaPct` en el plan B (con su media vuelta de desvío). `null` = ninguno al alcance → la parada es de riesgo.
+- **Sin plan B por los requisitos (17-dic-2026):** con `planB` null, `filtrosPlanB(plan, args, planes)` vuelve a calcular el plan B sin cada requisito activo (potencia mínima > 50, cargadores en el sitio > 1, redes elegidas, «solo con mis tarjetas»); `Parada.planBFiltros` lleva los que, quitados solos, dan plan B (si ninguno solo basta pero todos a la vez sí, todos los activos); ausente si ni sin requisitos hay otro. Con él el texto es «Si este falla, no hay otro cargador al alcance con lo que has pedido (<requisito si es uno>).» y **no** aconseja llegar con más batería; sin él, «… conviene llegar con más batería.» Caso: Bilbao → Barcelona con 8 cargadores mínimos en el sitio: Rivabellosa (llega con el 67 %) no tiene plan B, y quitando ese requisito sí (Haro, a 19 km). No se replanifica el viaje después del plan B (no se muestra).
+- **Función pura** del plan ya calculado y de los candidatos: sin red ni estado; añade del orden de 1 ms a la evaluación de Bilbao → Barcelona (≈ 24 ms). Las pruebas internas de las sugerencias lo desactivan (`planB: false` en `evaluarInterno`).
+- **Textos** (§ «Textos»): una línea bajo cada parada, y, sin plan B, el aviso con los colores de aviso. La pantalla y la línea de órdenes (`imprimirResultado`) usan `textoPlanB`. No lleva el enlace «Contar cómo funciona este cargador»: el plan B no trae precio ni forma de pago.
+- Pruebas: `tests/planb.test.mjs`.
+
+### Grabaciones y casos de aceptación (`tests/casos/plan02/`)
+
+Grabadas el 16-dic-2026 por `tools/grabar_plan02.mjs` (una vez; no forma parte de `node --test`) entre **puntos públicos**: Bilbao centro 43,2627 −2,9253 · Catedral de Barcelona 41,3840 2,1762 · Burgos centro 42,3408 −3,6997. Sin nada local ni privado (lo comprueba `tests/plan02_casos.test.mjs`).
+
+| Fichero | Qué es |
+|---|---|
+| `bilbao_barcelona_ida.json` · `_vuelta.json` | 613 km / 610 km: `/route` (resumen y forma), `/trace_attributes`, alturas de Valhalla `/height` y la previsión de 16 días de Open-Meteo de ese trayecto |
+| `bilbao_burgos_ida.json` · `_vuelta.json` | 163 km, igual |
+| `bilbao_burgos_ida_normales.json` | las 10 respuestas del archivo de Open-Meteo (normales de 10 años) para salir el viernes 15-ene-2027 a las 08:00: viaje a **30 días** (sin previsión) |
+| `datos_carga.json` | datos de carga congelados: cargadores revisados y estaciones del censo a ≤ 12 km de las rutas, `operadores.json`, curva y festivos tal como estaban ese día; se leen con `cargarDatosCarga` (la conversión del censo se ejercita de verdad) |
+| `tarjetas_prueba.json` | cuatro tarjetas de PRUEBA (Iberdrola, Zunder, itinerancia «todas», una sin precio) para los tests del Plan 03; no son el catálogo real |
+| `servidor.mjs` | el servidor falso y los ayudantes (abajo) |
+
+```js
+import { servidorGrabado, depsGrabadas, leerDatosCarga, ENTRADAS, AHORA, SALIDA, VUELTA, SALIDA_30D, CASOS, NORMALES } from "./casos/plan02/servidor.mjs";
+const s = servidorGrabado();                           // fetch falso; cada servidor nuevo VACÍA la caché de rutas en memoria de ruta.js (si no, un 2.º cálculo no pediría ruta y no se podría contar)
+const deps = depsGrabadas(P, s);                       // { P, fetch, cache: null, esperar, esperarMeteo, ahoraMs: AHORA }: sin red, sin esperas
+const datos = { ...(await leerDatosCarga()), P, cargaMaxKw: 150 };
+s.llamadas.map((l) => l.servicio)                      // "ruta" | "traza" | "altura" | "prevision" | "normales" | "otro": contar peticiones
+ENTRADAS.barcelona() · .burgos() · .burgos30d()        // entradas de calcularViaje / obtenerViaje (Bilbao → Barcelona 95 % · Bilbao → Burgos 75 % · el mismo a 30 días); `extra` las sobrescribe
+```
+`servidorGrabado({ antes })` deja que una prueba fuerce un fallo (devolviendo una `Response`) antes de servir lo grabado, p. ej. para el censo o el 429 de la meteo. El reloj del cálculo es `AHORA` (el de la grabación); la salida es el jueves 17-dic-2026 a las 08:00 (`SALIDA`; vuelta a las 17:00, `VUELTA`). Una petición sin grabación da 404, nunca un dato inventado. **Cobertura que falta:** no hay normales para la vuelta de Burgos ni para Barcelona, ni un destino rural de verdad (el caso «primer cargador de vuelta a 30 km» de la aceptación 6 se prueba con tramos y cargadores sintéticos, como `carga.test.mjs`), ni el bajón del mínimo a mitad de un tramo de la aceptación 3 (sintético, `tramosSinteticos`).
+
+**Valores de hoy** (motor actual, margen 10 salvo donde se dice, C-HR+ por defecto, «Todos los cargadores», 50 kW, 2 cargadores, «rapido», salida jue 17-dic-2026 08:00). Son la referencia para comparar al implementar; **no** son el resultado esperado de lo nuevo, salvo lo que se marca.
+
+| Caso | Hoy |
+|---|---|
+| Bilbao → Barcelona, 95 %, previsto | sin paradas, mínimo y final **−93,8 %** (exigente −118,7 %): no llega. Plan con 2 paradas, **esperado igual con el Plan 02**: Gallur (`censo-2XQSM9OR0LVTTBHT8LMN`, Repsol, 180 kW, 2 cargadores) km 258,3, llega 10,4 % → carga 17,6 min hasta 58,9 % (35,0 kWh, 22,44 €); Fraga (`censo-JWTK8JHHUVJSAJE5EXVI`, Iberdrola, 180 kW, 8 cargadores) km 415,5, desvío 5,6 km, llega 10,0 % → 67,1 % en 21,7 min (41,1 kWh, 28,98 €). Total: conducir 328,0 min, cargar 39,3, desvíos 8,7, gestión 20, **6 h 36 min (395,9 min)**, **51,42 €**, llegada 14:35 con 10,0 % (`llegadaMs` 1797514556575); consumo 22,18 kWh/100 km, 112 km/h de media |
+| Bilbao → Barcelona, exigente | plan de 2 paradas: Fontellas km 226,5 y Fraga km 415,5, 409,7 min, 63,40 €, llegada 10 % |
+| Bilbao → Barcelona, margen 15 / 20 (copia del motor con el margen cambiado) | margen 15: Fontellas (`censo-UVWE8BUEVNUDRKPJBQND`) km 226,5 y Fraga, 401,8 min, 53,74 €, llegada 15 %. Margen 20: Cascante km 223 y Fraga, 409,1 min, 58,93 €, llegada 20 % |
+| Bilbao → Burgos, 75 %, margen 10 | sin paradas: previsto llega con **16,8 %** (mínimo 16,8); exigente baja a **10,1 %**, que aún cumple el margen: es `sin_parar`, **no** `justo` |
+| Bilbao → Burgos, 75 %, margen 15 (copia) | previsto llega con 16,8 % ≥ 15; exigente 10,1 % < 15: **`justo`** («Llegas sin parar, con 16 %»). Plan exigente: 1 parada, `zunder-pancorbo` (Pancorbo, AP-1 km 57, 340 kW, 4 cargadores) km 94,0, llega 35,9 % → 41,0 % en 1,9 min (2,71 €), llegada 15 %, 105,6 min |
+| Bilbao → Burgos, 74,5 %, margen 10 | previsto 16,3 %, exigente 9,6 % (`justo`), pero su plan exigente es una sola parada (`burgos-arlanzon`, km 158,8) que sube de 10,3 a 10,9 %: demasiado frágil para un caso fijo |
+| Solo Tesla (`tesla_app`), Barcelona | `sinPlan: "imposible"` (también con 90 % de velocidad y con 1 cargador en sitio) → `sin_itinerario` / `no_encadenan`; con «Todos los cargadores» sí hay plan (el de arriba, 395,9 min): la sugerencia 1 |
+| Solo Zunder, Barcelona | `sinPlan: "pago"` → `filtro_sin_cargadores` |
+| Barcelona con 300 kW y 4 cargadores | `sinPlan: "imposible"`; con 300 kW y 2 cargadores, 3 paradas (Fontellas, Zaragoza, Pallejà, IONITY) 420,7 min |
+| Barcelona, `soc0` 12 % / 10 % o menos | 12 %: 4 paradas; 10 %, 9,5 % y 8 %: `"imposible"` hoy → con el Plan 02, `bajo_margen_al_salir` (`soc0` ≤ margen) |
+| Barcelona ida y vuelta (17:00) | ida: las 2 paradas de arriba, llega con 10,0 %. Vuelta: carga en el destino (Marina Vela Capitania, Atlante, 120 kW, desvío 5,4 km) a 9,2 %, **por debajo del margen** (lo que prohíbe la decisión A); luego Fraga km 194,8 y Fontellas (IONITY Tudela Sur) km 383,5: 3 paradas, 447,4 min, 95,46 € |
+| Bilbao → Burgos a 30 días | `meteoFuente: "normal"`, 10 peticiones de archivo, aviso «Más de 15 días: media de los últimos 10 años, orientativa» |
+
+Para la aceptación 2 («Bilbao → Burgos, 75 %»): con las grabaciones y margen 10 **no sale `justo`** (el exigente deja un 10,1 %, 0,1 puntos por encima del margen); la forma que pide el plan («Llegas sin parar, con 16 %», con tiempo exigente un corto y una parada) **sí sale con margen 15 %**, y es robusta (el previsto queda 1,8 puntos por encima del margen y el exigente 4,9 por debajo). Ver «Decisiones que fija este contrato».
+
+### Pruebas que fija este contrato
+
+Las pruebas de aceptación del plan (§ 6) se escriben contra `Resultado` y las grabaciones de arriba. Al menos: (1) **`Resultado` es el único consumidor**: tarjeta, mapa, gráfico, tabla y línea de órdenes de un mismo trayecto dan las mismas cifras (paradas, horas, %, coste); (2) **ningún `*Pct` > 100** (y ningún texto con más de 100 %); (3) **la batería simulada no baja del margen en ningún punto** para 10, 15 y 20 % (salida, tramos, desvíos, llegada a cada cargador y destino); (4) `evaluarViaje` dos veces con las mismas entradas → `deepEqual`, avisos incluidos, y pasar de una hora con aviso a otra normal no deja el aviso; (5) 0 peticiones al recalcular y menos de 1 s; (6) `necesitaRed` por cada fila de sus reglas, con el reloj fijo; (7) migración de cada `pago` antiguo y de la primera visita; (8) estados `sin_parar` / `justo` / `con_paradas` / `sin_plan` / `fallo_datos` y cada `causa` con su `km` o sin él; (9) cada sugerencia, aplicada, da plan.
+
+### Decisiones que fija este contrato (a confirmar por el principal)
+
+1. **Aceptación 2.** Con las grabaciones, «Bilbao → Burgos, 75 %» con el margen por defecto (10) es `sin_parar`, no `justo` (con el tiempo exigente llega con 10,1 %). El caso `justo` de las pruebas (`tests/casos/plan02/`, `plan02_motor.test.mjs`) es el mismo viaje con **margen 15 %**, que es robusto y además ejercita el margen; el caso de `sin_parar` es 75 % con margen 10. Descartado por frágil: 74,5 % con margen 10.
+2. `ocupantes` y `equipajeKg` van en `ajustes.viaje` (no piden red); el botón «Calcular» **siempre** vuelve a pedir ruta y meteo (previsión fresca) y solo los cambios de la franja usan `necesitaRed` / `previo`.
+3. Las paradas a mano viven en `soloEsteViaje` (se vacían en cada «Calcular»), no se guardan, y el motor no modifica el conjunto que recibe.
+4. `justo` solo existe con el escenario `previsto`; con el exigente activo, un trayecto que llega es `sin_parar`.
+5. Decisión A: la ida sube a la **menor** llegada con la que la vuelta tiene plan (no a la que dé el menor tiempo total del viaje).
+6. No se corrige la antigüedad de la previsión guardada: una pantalla abierta horas sigue con la meteo de su obtención (el reloj de la obtención es `obtenido.ahoraMs`).

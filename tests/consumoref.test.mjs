@@ -7,12 +7,13 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
-import { parametros } from "../js/motor.js";
+import { parametros, tramosSinteticos, meteoFija } from "../js/motor.js";
 import {
   AJUSTES, AJUSTE_DEFECTO, ajusteValido, factorUsado, FACTOR_LIMITES, LIMITES, consumoRefMotor, factorDeCoche, factorDeReferencia, cocheDefecto, leerCoche, validarCoche, guardadoDeCoche, hayFicha,
 } from "../js/coche.js";
 import { conReferenciaDeLista, referenciaDeGrupo } from "../js/coches.js";
-import { normalizarEntrada } from "../js/calculo.js";
+import { obtenerViaje, evaluarViaje } from "../js/calculo.js";
+import { ajustesEfectivos } from "../js/ajustes.js";
 import { lineaCoche, textoCoche, correoCargador, NB } from "../js/vista.js";
 import { leerArgumentos, cocheDeArgumentos, entradaDeArgumentos, ajusteDeArgumentos, factorDeArgumentos } from "../cli/calcular.mjs";
 
@@ -43,28 +44,40 @@ test("el consumo de referencia del motor es 180 Wh/km, y el C-HR+ de por defecto
   assert.equal(factorDeReferencia(211, P), 211 / 180);
 });
 
-test("límites: de 90 a 360 Wh/km, enteros, equivalen a factorConsumo 0,5 y 2 (lo que acepta el cálculo); el texto del error", () => {
+test("límites: de 90 a 360 Wh/km, enteros, equivalen a factorConsumo 0,5 y 2 (lo que acepta el cálculo); el texto del error", async () => {
   assert.deepEqual(LIMITES.consumoRef, [90, 360]);
   assert.equal(factorDeReferencia(LIMITES.consumoRef[0], P), FACTOR_LIMITES[0]);
   assert.equal(factorDeReferencia(LIMITES.consumoRef[1], P), FACTOR_LIMITES[1]);
   const base = { marca: "Toyota", modelo: "C-HR+", version: "x", bateriaKwh: 72, cargaMaxKw: 150 };
+  const obtenido = await obtenerViaje(entradaMinima(), {
+    ahoraMs: AHORA, cache: null, obtenerMeteo: async () => meteoFija({ T: 10 }),
+    obtenerTrayecto: async (o, d) => ({ tramos: tramosSinteticos(50, { clase: "autopista", v: 100 }), km: 50, puntos: [[o.lat, o.lon], [d.lat, d.lon]], sinLimiteKm: 0, avisos: [] }),
+  });
+  const kwh = [];
   for (const ref of [90, 360]) {
     const v = validarCoche({ ...base, consumoRef: ref });
     assert.deepEqual(v.errores, [], String(ref));
-    assert.equal(normalizarEntrada({ ...entradaMinima(), factorConsumo: factorDeCoche(v.coche, P) }, AHORA).factorConsumo, ref / 180);
+    const factorConsumo = factorDeCoche(v.coche, P);
+    assert.equal(factorConsumo, ref / 180);
+    const ev = evaluarViaje(obtenido, { general: { coche: { P, factorConsumo } }, viaje: { soc0: 95, salidaMs: entradaMinima().salidaMs, ocupantes: 0, equipajeKg: 50, minimo: 0 }, soloEsteViaje: {} });
+    assert.equal(ev.ajustes.factorConsumo, ref / 180, "el cálculo usa el factor tal cual");
+    kwh.push(ev.trayectos[0].sim.previsto.kwh);
   }
+  assert.ok(kwh[1] > kwh[0] * 3, "con el consumo de referencia 4 veces mayor, gasta bastante más (sube más que el doble)");
   for (const mal of [89, 361, 0, -5]) assert.equal(validarCoche({ ...base, consumoRef: mal }).errores[0].texto, "Consumo de referencia: tiene que estar entre 90 y 360 Wh/km.", String(mal));
   for (const mal of [null, Number.NaN]) assert.equal(validarCoche({ ...base, consumoRef: mal }).errores[0].texto, "Consumo de referencia: pon un número entre 90 y 360 Wh/km.");
   assert.equal(validarCoche({ ...base, consumoRef: 211.6 }).coche.consumoRef, 212, "entero");
 });
 
 const AHORA = Date.UTC(2026, 10, 27, 12, 0);
-const entradaMinima = () => ({ origen: { lat: 43.26, lon: -2.93, nombre: "A" }, destino: { lat: 40.41, lon: -3.7, nombre: "B" }, idaYVuelta: false, salidaMs: Date.UTC(2026, 10, 28, 8, 0), soc0: 95, ocupantes: 0, equipajeKg: 50, minimo: 0 });
+const entradaMinima = () => ({ origen: { lat: 43.26, lon: -2.93, nombre: "A" }, destino: { lat: 40.41, lon: -3.7, nombre: "B" }, idaYVuelta: false, salidaMs: Date.UTC(2026, 10, 28, 8, 0) });
 
-test("normalizarEntrada deja pasar el consumo de referencia solo para el texto del resultado", () => {
-  assert.equal(normalizarEntrada({ ...entradaMinima(), consumoRef: 211, factorConsumo: 211 / 180 }, AHORA).consumoRef, 211);
-  assert.equal(normalizarEntrada(entradaMinima(), AHORA).consumoRef, null);
-  assert.throws(() => normalizarEntrada({ ...entradaMinima(), consumoRef: 50 }, AHORA), /Consumo de referencia/);
+test("ajustesEfectivos deja pasar el consumo de referencia de la ficha solo para el texto del resultado; sin él, null", () => {
+  const aj = (coche) => ({ general: { coche: { P, ...coche } }, viaje: { soc0: 95, salidaMs: 1 }, soloEsteViaje: {} });
+  assert.equal(ajustesEfectivos(aj({ consumoRef: 211, factorConsumo: 211 / 180 })).consumoRef, 211);
+  assert.equal(ajustesEfectivos(aj({})).consumoRef, null);
+  assert.equal(ajustesEfectivos(aj({})).factorConsumo, 1);
+  // el rango del consumo de referencia lo valida la ficha (validarCoche, arriba), no el cálculo
 });
 
 // ------------------------------------------------------------------------------------------------ conversión de lo guardado
@@ -200,7 +213,7 @@ test("página: campo «Consumo de referencia (Wh/km)», estado en vivo, «Volver
   assert.match(app, /consumoSugerido\.hidden = !\(d\?\.consumoRef != null && ref !== d\.consumoRef\);/);
   // y en vivo, con cualquier número
   assert.match(app, /for \(const k of Object\.keys\(numeros\)\) numeros\[k\]\.addEventListener\("input", pintarEstadoNumeros\);/);
-  assert.ok(!/AJUSTES|ajusteSel|factorUsado|conFactorDeLista/.test(app));
+  assert.ok(!/\bAJUSTES\b|ajusteSel|factorUsado|conFactorDeLista/.test(app)); // (CLAVE_AJUSTES es la configuración general del Plan 02, otra cosa)
 });
 
 // ------------------------------------------------------------------------------------------------ línea de órdenes

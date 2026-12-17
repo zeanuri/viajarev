@@ -43,31 +43,32 @@
 <meta name="color-scheme" content="light">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231B7A45'/%3E%3Cpath d='M18 4 8 18h7l-1 10 10-14h-7z' fill='%23fff'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="vendor/leaflet/leaflet.css">
-<link rel="stylesheet" href="css/app.css?v=a94691b7">
+<link rel="stylesheet" href="css/app.css?v=59ea7209">
 <script src="vendor/leaflet/leaflet.js"></script>
 <!-- versiones: las escribe tools/version.mjs; no se editan a mano -->
 <script type="importmap">
 {
  "imports": {
-  "./js/app.js": "./js/app.js?v=db1d4a42",
-  "./js/calculo.js": "./js/calculo.js?v=0ba78dbc",
-  "./js/carga.js": "./js/carga.js?v=aa627de8",
+  "./js/ajustes.js": "./js/ajustes.js?v=8fe48506",
+  "./js/app.js": "./js/app.js?v=06605f2d",
+  "./js/calculo.js": "./js/calculo.js?v=2b1f3022",
+  "./js/carga.js": "./js/carga.js?v=b05d5542",
   "./js/censo.js": "./js/censo.js?v=8dd17bcd",
   "./js/coche.js": "./js/coche.js?v=e6637281",
   "./js/coches.js": "./js/coches.js?v=009a9214",
-  "./js/contrato.js": "./js/contrato.js?v=89597cb1",
-  "./js/desglose.js": "./js/desglose.js?v=e2de0696",
-  "./js/formulario.js": "./js/formulario.js?v=7d693442",
-  "./js/grafico.js": "./js/grafico.js?v=bf5ef114",
+  "./js/contrato.js": "./js/contrato.js?v=8435b1ff",
+  "./js/desglose.js": "./js/desglose.js?v=2bbdab77",
+  "./js/formulario.js": "./js/formulario.js?v=f9816759",
+  "./js/grafico.js": "./js/grafico.js?v=e44d3ea0",
   "./js/lugares.js": "./js/lugares.js?v=e1d14459",
-  "./js/mapa.js": "./js/mapa.js?v=edcdf040",
-  "./js/meteo.js": "./js/meteo.js?v=411ba60e",
+  "./js/mapa.js": "./js/mapa.js?v=2da5de78",
+  "./js/meteo.js": "./js/meteo.js?v=5ac6d60a",
   "./js/motor.js": "./js/motor.js?v=c45cb633",
   "./js/navegacion.js": "./js/navegacion.js?v=194cabf1",
   "./js/precios.js": "./js/precios.js?v=81483207",
   "./js/ruta.js": "./js/ruta.js?v=f4947099",
-  "./js/veredicto.js": "./js/veredicto.js?v=966e0e83",
-  "./js/vista.js": "./js/vista.js?v=af457c92"
+  "./js/veredicto.js": "./js/veredicto.js?v=0e6b123d",
+  "./js/vista.js": "./js/vista.js?v=b410c059"
  }
 }
 </script>
@@ -90,13 +91,14 @@
 
 <main id="principal" class="cuerpo">
 
-  <section id="mi-coche" class="tarjeta coche" aria-labelledby="titulo-coche">
+  <section id="mi-coche" class="tarjeta coche" aria-labelledby="titulo-config">
+    <h2 id="titulo-config" class="titulo-config">Configuración general</h2>
     <p id="coche-linea" class="coche-linea" hidden>
       <span id="coche-texto"></span>
       <button type="button" id="coche-cambiar" class="enlace-boton coche-cambiar" aria-expanded="false" aria-controls="coche-ficha">Cambiar</button>
     </p>
     <form id="coche-ficha" class="coche-ficha" novalidate autocomplete="off" hidden>
-      <h2 id="titulo-coche">Mi coche</h2>
+      <h3 id="titulo-coche" class="titulo-coche">Mi coche</h3>
       <p id="coche-obligatorio" class="aviso-coche" hidden>Elige tu coche (Marca, Modelo, Año y Versión) y guárdalo, o pulsa «Continuar» para calcular sin indicarlo.</p>
       <p class="ayuda">Cada coche gasta y carga distinto. Se guarda solo en este navegador y no se envía a ningún servicio.</p>
       <p id="coche-cargando" class="ayuda" role="status">Cargando la lista de coches…</p>
@@ -163,12 +165,47 @@
       </div>
       </div>
     </form>
+    <details id="preferencias" class="preferencias" hidden>
+      <summary><span class="preferencias-titulo">Margen, redes y tarjetas</span> <span id="preferencias-resumen" class="preferencias-resumen"></span></summary>
+      <p class="ayuda">Valen para todos los viajes. Se guardan solo en este navegador. Cada viaje puede cambiar las redes y todo lo de carga solo para él, en su bloque «Carga».</p>
+      <div class="pref-campos">
+        <div class="campo">
+          <label for="pref-margen">Margen de seguridad</label>
+          <select id="pref-margen" aria-describedby="ayuda-pref-margen"></select>
+          <p class="ayuda" id="ayuda-pref-margen">La batería no baja de este % en ningún punto del viaje.</p>
+        </div>
+      </div>
+      <fieldset class="grupo pref-grupo" id="pref-redes-grupo">
+        <legend>Redes preferidas</legend>
+        <p class="ayuda" id="ayuda-pref-redes">Las 12 redes con más cargadores. Cada viaje las trae marcadas y se pueden quitar o añadir otras allí. Sin ninguna marcada, valen todas las redes.</p>
+        <div id="pref-redes" class="lista-marcas" aria-describedby="ayuda-pref-redes"></div>
+        <p class="ayuda" id="pref-redes-estado" role="status" hidden></p>
+      </fieldset>
+      <fieldset class="grupo pref-grupo" id="pref-tarjetas-grupo">
+        <legend>Mis tarjetas</legend>
+        <p class="ayuda" id="ayuda-pref-tarjetas">Elige las tarjetas o apps de carga que tienes o quieres usar; dónde vale cada una y su precio los pone la app. Sin ninguna, el plan no cuenta con tarjetas.</p>
+        <p id="pref-tarjetas-vacio" class="ayuda" role="status">Sin tarjetas</p>
+        <div id="pref-tarjetas" class="lista-marcas" aria-describedby="ayuda-pref-tarjetas"></div>
+      </fieldset>
+    </details>
   </section>
 
   <form id="formulario" class="tarjeta formulario" novalidate autocomplete="off">
     <h2>El viaje</h2>
 
-    <div class="col-lugares">
+    <!-- El formulario plegado tras «Calcular»: una línea con lo que esconde, «Editar» y «Cancelar» -->
+    <div id="resumen-viaje" class="resumen-viaje" hidden>
+      <div class="resumen-lineas">
+        <p id="resumen-texto" class="resumen-texto"></p>
+        <p id="resumen-carga" class="resumen-carga"></p>
+      </div>
+      <div class="resumen-botones">
+        <button type="button" id="btn-editar" class="boton">Editar</button>
+        <button type="button" id="btn-cancelar-edicion" class="boton" hidden>Cancelar</button>
+      </div>
+    </div>
+
+    <div class="col-lugares" id="parte-lugares">
       <div id="slot-origen"></div>
       <div id="slot-destino"></div>
       <div id="intermedios" class="intermedios"></div>
@@ -180,6 +217,7 @@
 
     <div class="col-datos">
 
+    <div id="parte-datos" class="parte-datos">
     <fieldset class="grupo">
       <legend>Trayecto</legend>
       <div class="opciones">
@@ -190,52 +228,19 @@
 
     <div class="pila">
       <fieldset class="grupo">
-        <legend>Salida</legend>
-        <div class="fecha-hora">
+        <legend>Fecha de salida</legend>
+        <div class="fecha-hora fecha-sola">
           <input type="date" id="salida-fecha" aria-label="Fecha de salida" required>
-          <input type="time" id="salida-hora" aria-label="Hora de salida" required>
         </div>
       </fieldset>
-      <fieldset class="grupo" id="grupo-vuelta">
-        <legend>Vuelta</legend>
-        <div class="fecha-hora">
+      <fieldset class="grupo" id="grupo-vuelta-fecha">
+        <legend>Fecha de vuelta</legend>
+        <div class="fecha-hora fecha-sola">
           <input type="date" id="vuelta-fecha" aria-label="Fecha de vuelta">
-          <input type="time" id="vuelta-hora" aria-label="Hora de vuelta">
-        </div>
-        <div class="campo">
-          <label for="soc-vuelta">Salgo de vuelta con <span class="opcional">(opcional)</span></label>
-          <div class="con-unidad"><input id="soc-vuelta" inputmode="decimal" placeholder="lo que deje la ida" aria-describedby="ayuda-soc-vuelta"><span class="unidad" aria-hidden="true">%</span></div>
-          <p class="ayuda" id="ayuda-soc-vuelta">Vacío: la vuelta sale con la batería que deja la ida. Con un valor: habrás cargado en el destino por tu cuenta (hotel, casa de un familiar) hasta ese nivel; esa carga no se cuenta en la energía ni en el coste.</p>
         </div>
       </fieldset>
     </div>
     <p class="ayuda" id="ayuda-fecha">Horas de Madrid. La fecha fija el tiempo: previsión real hasta 15 días; más lejos, media de los últimos 10 años.</p>
-
-    <div class="doble">
-      <div class="campo">
-        <label for="bateria">Batería al salir</label>
-        <div class="con-unidad"><input id="bateria" inputmode="decimal" value="95"><span class="unidad" aria-hidden="true">%</span></div>
-      </div>
-    </div>
-
-    <fieldset class="grupo" id="grupo-velocidad" aria-describedby="ayuda-velocidad">
-      <legend>Cómo conduces</legend>
-      <div class="campo">
-        <label for="velocidad-relativa">Velocidad relativa</label>
-        <div class="con-unidad"><input id="velocidad-relativa" inputmode="decimal" value="100" aria-describedby="ayuda-velocidad"><span class="unidad" aria-hidden="true">%</span></div>
-        <div class="atajos" role="group" aria-label="Velocidad relativa: atajos">
-          <button type="button" class="atajo" data-velocidad="90" aria-pressed="false">90 %</button>
-          <button type="button" class="atajo" data-velocidad="100" aria-pressed="true">100 %</button>
-          <button type="button" class="atajo" data-velocidad="110" aria-pressed="false">110 %</button>
-        </div>
-      </div>
-      <div class="campo">
-        <label for="velocidad-maxima">Velocidad máxima <span class="opcional">(opcional)</span></label>
-        <div class="con-unidad"><input id="velocidad-maxima" inputmode="decimal" aria-describedby="ayuda-velocidad"><span class="unidad" aria-hidden="true">km/h</span></div>
-      </div>
-      <p class="ayuda" id="ayuda-velocidad">100 % = al límite de cada tramo, respetando todas las señales; 90 % = un 10 % por debajo; 110 % = un 10 % por encima. En ciudad no cambia: la velocidad habitual de cada calle, sin pasar del límite. La velocidad máxima no se supera aunque el límite lo permita.</p>
-      <p class="ayuda aviso-velocidad" id="aviso-velocidad" hidden>Con este ajuste superas el límite legal de velocidad en autovía y carretera: la calculadora solo estima el consumo, no lo recomienda.</p>
-    </fieldset>
 
     <div class="doble">
       <div class="campo">
@@ -249,15 +254,117 @@
     </div>
     <p class="ayuda" id="linea-peso" aria-live="polite"></p>
 
-    <div class="doble">
-      <div class="campo">
-        <label for="minimo">Llegar con al menos <span class="opcional">(opcional)</span></label>
-        <div class="con-unidad"><input id="minimo" inputmode="decimal" placeholder="0" aria-describedby="ayuda-minimo"><span class="unidad" aria-hidden="true">%</span></div>
-      </div>
+    <p class="nota-fija">Fijos: calefacción normal, neumáticos normales.</p>
     </div>
-    <p class="ayuda" id="ayuda-minimo">Al llegar al destino. En el camino, nunca menos del 10 %.</p>
 
-    <p class="nota-fija">Fijos: calefacción normal, neumáticos normales, sin paradas.</p>
+    <!-- La franja: lo que se toca a menudo y se aplica al momento, también con el viaje en pantalla -->
+    <section id="franja" class="franja" aria-labelledby="titulo-franja">
+      <h3 id="titulo-franja" class="solo-lectores">Ajustes del viaje</h3>
+      <div class="franja-fila">
+        <div class="campo">
+          <label for="bateria">Batería al salir</label>
+          <div class="con-unidad"><input id="bateria" inputmode="decimal" value="95"><span class="unidad" aria-hidden="true">%</span></div>
+        </div>
+        <div class="campo">
+          <label for="salida-hora">Hora de salida</label>
+          <input type="time" id="salida-hora" aria-label="Hora de salida" required>
+        </div>
+      </div>
+      <div class="franja-fila franja-fila-atajos">
+        <div class="campo campo-velocidad">
+          <label for="velocidad-relativa">Velocidad</label>
+          <div class="franja-valor">
+            <div class="con-unidad"><input id="velocidad-relativa" inputmode="decimal" value="100" aria-describedby="ayuda-velocidad"><span class="unidad" aria-hidden="true">%</span></div>
+            <p class="ayuda" id="ayuda-velocidad">% del límite de cada vía: 100 = al límite</p>
+            <p class="ayuda aviso-velocidad" id="aviso-velocidad" hidden>Superas el límite legal en autovía y carretera: la app solo estima el consumo, no lo recomienda.</p>
+          </div>
+        </div>
+        <div class="campo">
+          <span class="etiqueta" id="etiqueta-tiempo">Pronóstico del tiempo</span>
+          <div class="atajos interruptor" role="group" aria-labelledby="etiqueta-tiempo">
+            <button type="button" class="atajo" id="tiempo-previsto" aria-pressed="true" disabled>Previsto</button>
+            <button type="button" class="atajo" id="tiempo-exigente" aria-pressed="false" disabled>Exigente</button>
+          </div>
+        </div>
+      </div>
+      <details id="mas-ajustes" class="mas-ajustes">
+        <summary><span>Más ajustes</span><span id="solo-texto" class="solo-texto"></span></summary>
+        <div class="mas-campos">
+          <div class="doble">
+            <div class="campo">
+              <label for="minimo">Llegar con al menos <span class="opcional">(opcional)</span></label>
+              <div class="con-unidad"><input id="minimo" inputmode="decimal" placeholder="20" aria-describedby="ayuda-minimo"><span class="unidad" aria-hidden="true">%</span></div>
+            </div>
+          </div>
+          <p class="ayuda" id="ayuda-minimo">Al llegar al destino. En el camino, nunca menos de tu margen de seguridad.</p>
+
+          <fieldset class="grupo" id="grupo-vuelta">
+            <legend>Vuelta</legend>
+            <div class="campo">
+              <label for="vuelta-hora">Hora de vuelta</label>
+              <input type="time" id="vuelta-hora" aria-label="Hora de vuelta">
+            </div>
+            <div class="campo">
+              <label for="soc-vuelta">Salgo de vuelta con <span class="opcional">(opcional)</span></label>
+              <div class="con-unidad"><input id="soc-vuelta" inputmode="decimal" placeholder="lo que deje la ida" aria-describedby="ayuda-soc-vuelta"><span class="unidad" aria-hidden="true">%</span></div>
+              <p class="ayuda" id="ayuda-soc-vuelta">Vacío: la vuelta sale con la batería que deja la ida. Con un valor: habrás cargado en el destino por tu cuenta (hotel, casa de un familiar) hasta ese nivel; esa carga no se cuenta en la energía ni en el coste.</p>
+            </div>
+          </fieldset>
+
+          <div class="campo" id="grupo-velocidad">
+            <label for="velocidad-maxima">Velocidad máxima <span class="opcional">(opcional)</span></label>
+            <div class="con-unidad"><input id="velocidad-maxima" inputmode="decimal" aria-describedby="ayuda-velocidad-maxima"><span class="unidad" aria-hidden="true">km/h</span></div>
+            <p class="ayuda" id="ayuda-velocidad-maxima">No se supera aunque el límite de la vía lo permita.</p>
+          </div>
+        </div>
+      </details>
+    </section>
+
+
+    <!-- Bloque «Carga» del viaje (decisión 10): se pliega con el formulario; con «Editar», lo que se cambia aquí recalcula sin red -->
+    <section id="parte-carga" class="carga" aria-labelledby="titulo-carga">
+      <h3 id="titulo-carga" class="carga-titulo">Carga</h3>
+
+      <div class="campo carga-redes" id="carga-redes" role="group" aria-labelledby="etiqueta-redes">
+        <span class="etiqueta" id="etiqueta-redes">Red de carga</span>
+        <p id="redes-texto" class="redes-texto" aria-live="polite"></p>
+        <div id="redes-preferidas" class="lista-marcas"></div>
+        <ul id="redes-anadidas" class="chips" aria-label="Redes añadidas a este viaje"></ul>
+        <div class="anadir-red">
+          <button type="button" id="anadir-red" class="boton" aria-expanded="false" aria-controls="anadir-red-caja">+ Añadir red</button>
+          <div id="anadir-red-caja" class="anadir-red-caja" hidden>
+            <div class="combo">
+              <label for="buscar-red" class="solo-lectores">Buscar una red</label>
+              <input id="buscar-red" type="text" placeholder="Buscar una red" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="ayuda-buscar-red">
+              <ul id="resultados-red" class="lista-sugerencias" aria-label="Redes encontradas" hidden></ul>
+            </div>
+            <p class="ayuda" id="ayuda-buscar-red" role="status"></p>
+          </div>
+        </div>
+      </div>
+
+      <div class="doble">
+        <div class="campo">
+          <label for="carga-potencia">Potencia mínima del cargador</label>
+          <select id="carga-potencia"></select>
+        </div>
+        <div class="campo">
+          <label for="carga-tomas">Cargadores mínimos en el sitio</label>
+          <select id="carga-tomas"></select>
+        </div>
+      </div>
+      <p class="ayuda" id="ayuda-carga">Solo cargadores de al menos esa potencia. Por encima de la carga rápida máxima de tu coche no cargas más rápido, y hay menos donde elegir. Un sitio con un solo cargador te deja sin alternativa si está ocupado o averiado.</p>
+      
+      <fieldset class="grupo" id="grupo-prioridad">
+        <legend>Prioridad</legend>
+        <div class="opciones opciones-ayuda" id="opciones-prioridad"></div>
+      </fieldset>
+
+      <fieldset class="grupo" id="grupo-tarjetas" hidden>
+        <legend>Tarjetas</legend>
+        <div class="opciones opciones-ayuda" id="opciones-tarjetas"></div>
+      </fieldset>
+    </section>
 
     <div id="errores" class="errores" role="alert" tabindex="-1" hidden></div>
     <button type="submit" id="btn-calcular" class="boton-principal">Calcular</button>
@@ -284,7 +391,7 @@
     Batería y carga aproximadas de los coches: <a href="https://github.com/KilowattApp/open-ev-data" target="_blank" rel="noopener">Open EV Data (github.com/KilowattApp/open-ev-data)</a>, MIT.
     Búsqueda de lugares: <a href="https://photon.komoot.io/" target="_blank" rel="noopener">Photon</a> (komoot) y
     <a href="https://nominatim.org/" target="_blank" rel="noopener">Nominatim</a>.</p>
-  <p class="pie-privacidad">Tus lugares, favoritos, tu coche y el último formulario se guardan solo en este navegador. Al buscar, lo que escribes va a Photon (y a Nominatim si pulsas «Buscar»);
+  <p class="pie-privacidad">Tus lugares, favoritos, tu coche, tus ajustes de carga (margen, redes y tarjetas) y el último formulario se guardan solo en este navegador. Al buscar, lo que escribes va a Photon (y a Nominatim si pulsas «Buscar»);
 
     la ruta y la altitud se piden con unos 100 m de precisión cerca del origen, del destino y de los puntos intermedios, y el tiempo con unos 1.000 m; el mapa descarga de OpenStreetMap las imágenes de la zona que miras.
     Lo que cuentas se envía por tu correo; solo lleva los datos del cargador, el modelo de tu coche con su potencia máxima de carga y lo que escribas.

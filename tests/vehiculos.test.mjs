@@ -375,7 +375,7 @@ test("app.js: el listado se carga al abrir la página; sin listado la app no se 
   assert.match(app, /sinCoche = ok && !hayCocheGuardado && leerAlmacen\(CLAVE_SIN_COCHE\) === true;/);
   assert.match(app, /sinCoche \? LINEA_SIN_COCHE : lineaCoche\(coche\)/);
   assert.match(app, /mostrarFicha\(!puedeCalcular\(\)\);/, "tras «Continuar», al volver a abrir la página la ficha no se abre sola");
-  assert.match(app, /coche: sinCoche \? null : coche\?\.nombre \?\? null,/);
+  assert.match(app, /nombre: sinCoche \? null : coche\?\.nombre \?\? null/);
   assert.ok(!/modoFicha|manual\.|coche-a-lista|coche-manual/.test(app), "sin modo manual");
   assert.ok(!/datos\/coches(_propios)?\.json/.test(app), "la ficha ya no usa coches.json: es solo la fuente del cruce");
   assert.ok(!app.includes("Advance") && !app.includes("Spirit"));

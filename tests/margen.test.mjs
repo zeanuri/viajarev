@@ -1,13 +1,14 @@
-// Pruebas de la regla «llegar»: al llegar socFin ≥ minimo del usuario y, en ningún punto (llegada incluida), socMin ≥ MARGEN_RUTA.
+// Pruebas de la regla «llegar»: al llegar socFin ≥ minimo del usuario y, en ningún punto (llegada incluida), socMin ≥ margen (10 % por defecto).
 // Casos sintéticos, sin red. Se ejecutan con  node --test "tests/*.test.mjs"
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { parametros, masa, simular, tramosSinteticos, meteoFija } from "../js/motor.js";
-import { evaluarTrayecto } from "../js/veredicto.js";
-import { ADVERSO, MARGEN_RUTA } from "../js/contrato.js";
-import { textosTrayecto, definicionVeredicto, descripcionGrafico, NB } from "../js/vista.js";
+import { parametros, masa, tramosSinteticos, meteoFija } from "../js/motor.js";
+import { simularEscenarios, falta, llega } from "../js/veredicto.js";
+import { MARGEN_DEFECTO, MARGENES } from "../js/contrato.js";
+import { NB } from "../js/vista.js";
 import { graficoSvg } from "../js/grafico.js";
+import { resultadoBurgosSinParar, resultadoBarcelonaSinPlan, efectivo } from "./plan02_resultados.mjs";
 
 const P = parametros(JSON.parse(readFileSync(new URL("../datos/vehiculo.json", import.meta.url), "utf8")));
 const SAL = Date.UTC(2026, 11, 1, 8, 0);
@@ -18,108 +19,79 @@ const LLANO = tramosSinteticos(150, { rumbo: 90, clase: "autopista" });
 const CON_BAJADA = [...tramosSinteticos(60, { v: 120 }),
   ...tramosSinteticos(20, { dhTotal: -900, v: 90 }).map((x) => ({ ...x, km0: x.km0 + 60, alt: x.alt + 900 }))];
 
-const base = (extra = {}) => ({ tramos: LLANO, P, crucero: 120, meteo, salidaMs: SAL, soc0: 100, masaKg: masa(P), ...extra });
-const sim = (a, soc0, esc = {}) =>
-  simular({ tramos: a.tramos, P: a.P, crucero: a.crucero, meteo: a.meteo, salidaMs: a.salidaMs, soc0, masaKg: a.masaKg, ...esc });
-const ADV = { dT: ADVERSO.dT, dVientoKmh: ADVERSO.dVientoKmh };
-const trayecto = (a, ev, km = 150) => ({ id: "ida", de: { nombre: "Bilbao" }, a: { nombre: "Burgos" }, salidaMs: SAL, km, evaluacion: ev, meteoFuente: "prevision", avisos: [], tramos: a.tramos });
+const base = (extra = {}) => ({ tramos: LLANO, P, velocidad: { crucero: 120 }, meteo, salidaMs: SAL, soc0: 100, masaKg: masa(P), ...extra });
+/** Los dos escenarios (previsto y exigente) de los argumentos, con la batería de salida `soc0`. */
+const esc = (a, soc0 = a.soc0) => simularEscenarios({ ...a, soc0 });
 
-// soc0 con el que el escenario central llega con `socFin` (el llano sin regeneración: socFin = socMin al llegar)
-const salirParaLlegarCon = (a, socFin) => a.soc0 + (socFin - sim(a, a.soc0).socFin);
+// soc0 con el que el escenario previsto llega con `socFin` (el llano sin regeneración: socFin = socMin al llegar)
+const salirParaLlegarCon = (a, socFin) => a.soc0 + (socFin - esc(a).previsto.socFin);
 
-test("la constante del margen es el 10 %", () => assert.equal(MARGEN_RUTA, 10));
-
-test("baja del 10 % a mitad de camino y llega con más del mínimo: no llega, y la explicación habla del margen", () => {
-  const r0 = evaluarTrayecto(base({ tramos: CON_BAJADA, soc0: 30 }));
-  const a = base({ tramos: CON_BAJADA, soc0: 30 + (8 - r0.central.socMin), minimo: 5 });   // el punto más bajo queda en 8 %
-  const ev = evaluarTrayecto(a);
-  assert.ok(Math.abs(ev.central.socMin - 8) < 1e-8);
-  assert.ok(ev.central.socFin > 5 + 1, "llega con más del mínimo del usuario (5 %)");
-  assert.equal(ev.veredicto, "necesaria");
-  assert.ok(Math.abs(ev.hueco - (MARGEN_RUTA - 8)) < 1e-8);
-  const x = textosTrayecto(trayecto(a, ev, 80), { minimo: 5 });
-  assert.match(sn(x.explicacion), /^Con el \d+ % con el que sales bajas del 10 % en el km \d+ de 80\.$/);
-  assert.equal(sn(x.hueco), "Te falta 2 %.");
+test("el margen por defecto es el 10 % y es el primero de los tres que se ofrecen", () => {
+  assert.equal(MARGEN_DEFECTO, 10);
+  assert.deepEqual(MARGENES, [10, 15, 20]);
 });
 
-test("nunca baja del 10 % pero llega con menos del mínimo: no llega, y la explicación habla del mínimo al llegar", () => {
-  const a0 = base({ minimo: 40 });
-  const a = { ...a0, soc0: salirParaLlegarCon(a0, 30) };    // llega con 30 %: por encima del margen, por debajo del mínimo (40 %)
-  const ev = evaluarTrayecto(a);
-  assert.ok(ev.central.socMin > MARGEN_RUTA);
-  assert.ok(ev.central.socFin < 40);
-  assert.equal(ev.veredicto, "necesaria");
-  assert.ok(Math.abs(ev.hueco - (40 - ev.central.socFin)) < 1e-9);
-  const x = textosTrayecto(trayecto(a, ev), { minimo: 40 });
-  assert.equal(sn(x.explicacion), "Llegas con 30 %, por debajo de tu mínimo (40 %).");
-  assert.match(sn(x.hueco), /^Te falta 1\d %\.$/);
-  assert.ok(!/10 %/.test(sn(x.explicacion)));
-  assert.match(sn(descripcionGrafico([trayecto(a, ev)], { minimo: 40 })), /llega a Burgos con 30 % y no llega: queda por debajo de tu mínimo \(40 %\)/);
+test("baja del 10 % a mitad de camino y llega con más del mínimo: no llega, y lo que falta es lo que le falta al punto más bajo", () => {
+  const r0 = esc(base({ tramos: CON_BAJADA, soc0: 30 })).previsto;
+  const a = base({ tramos: CON_BAJADA, soc0: 30 + (8 - r0.socMin) });   // el punto más bajo queda en 8 %
+  const p = esc(a).previsto;
+  assert.ok(Math.abs(p.socMin - 8) < 1e-8);
+  assert.ok(p.socFin > 5 + 1, "llega con más del mínimo del usuario (5 %)");
+  assert.ok(!llega(p, 5));
+  assert.ok(Math.abs(falta(p, 5) - (MARGEN_DEFECTO - 8)) < 1e-8);
+  assert.ok(llega(p, 5, 5), "con un margen de 5 % sí llega");
 });
 
-test("mínimo vacío: llegar al 12 % llega; al 8 % no llega", () => {
+test("nunca baja del 10 % pero llega con menos del mínimo: no llega, y lo que falta es lo que le falta al mínimo al llegar", () => {
   const a0 = base();
-  const bien = evaluarTrayecto({ ...a0, soc0: salirParaLlegarCon(a0, 12) });
-  assert.ok(Math.abs(bien.central.socFin - 12) < 1e-8);
-  assert.ok(bien.central.socMin >= MARGEN_RUTA);
-  assert.notEqual(bien.veredicto, "necesaria");
-  assert.equal(bien.hueco, 0);
-  const mal = evaluarTrayecto({ ...a0, soc0: salirParaLlegarCon(a0, 8) });
-  assert.equal(mal.veredicto, "necesaria");
-  assert.ok(Math.abs(mal.hueco - 2) < 1e-8);
-  const x = textosTrayecto(trayecto(a0, mal));
-  assert.equal(sn(x.hueco), "Te falta 2 %.");
-  assert.match(sn(x.principal), /^Sal de Bilbao con al menos \d+ %$/);
+  const a = { ...a0, soc0: salirParaLlegarCon(a0, 30) };    // llega con 30 %: por encima del margen, por debajo del mínimo (40 %)
+  const p = esc(a).previsto;
+  assert.ok(p.socMin > MARGEN_DEFECTO);
+  assert.ok(Math.abs(p.socFin - 30) < 1e-8);
+  assert.ok(!llega(p, 40));
+  assert.ok(Math.abs(falta(p, 40) - (40 - p.socFin)) < 1e-9);
+});
+
+test("mínimo vacío: llegar al 12 % llega; al 8 % no llega y le faltan 2 puntos", () => {
+  const a0 = base();
+  const bien = esc(a0, salirParaLlegarCon(a0, 12)).previsto;
+  assert.ok(Math.abs(bien.socFin - 12) < 1e-8);
+  assert.ok(bien.socMin >= MARGEN_DEFECTO);
+  assert.ok(llega(bien));
+  assert.equal(falta(bien), 0);
+  const mal = esc(a0, salirParaLlegarCon(a0, 8)).previsto;
+  assert.ok(!llega(mal));
+  assert.ok(Math.abs(falta(mal) - 2) < 1e-8);
 });
 
 test("llegar justo al 10 % llega (el punto de llegada también cuenta, con tolerancia)", () => {
   const a0 = base();
-  const ev = evaluarTrayecto({ ...a0, soc0: salirParaLlegarCon(a0, MARGEN_RUTA) });
-  assert.equal(ev.hueco, 0);
-  assert.notEqual(ev.veredicto, "necesaria");
+  const p = esc(a0, salirParaLlegarCon(a0, MARGEN_DEFECTO)).previsto;
+  assert.ok(llega(p));
+  assert.ok(falta(p) < 1e-8);
 });
 
-test("salirCon se cumple de nuevo simulando: socFin ≥ minimo y socMin ≥ 10 en cada escenario", () => {
-  for (const tramos of [LLANO, CON_BAJADA]) {
-    for (const minimo of [0, 5, 20, 35]) {
-      const a = base({ tramos, soc0: 40, minimo });
-      const ev = evaluarTrayecto(a);
-      for (const [clave, esc] of [["central", {}], ["adverso", ADV]]) {
-        const s = ev.salirCon[clave];
-        if (s > 100) continue;
-        const x = sim(a, s, esc);
-        assert.ok(x.socFin >= minimo - 1e-8, `${clave} socFin ${x.socFin} < ${minimo}`);
-        assert.ok(x.socMin >= MARGEN_RUTA - 1e-8, `${clave} socMin ${x.socMin}`);
-        assert.ok(Math.abs(x.socFin - minimo) < 1e-8 || Math.abs(x.socMin - MARGEN_RUTA) < 1e-8, "una de las dos condiciones toca justo");
-      }
-    }
+test("el margen que se pasa manda: con 15 y 20 % el mismo trayecto que llega al 12 % ya no llega", () => {
+  const a0 = base();
+  const p = esc(a0, salirParaLlegarCon(a0, 12)).previsto;
+  assert.ok(llega(p, 0, 10));
+  for (const margen of [15, 20]) {
+    assert.ok(!llega(p, 0, margen), `margen ${margen}`);
+    assert.ok(Math.abs(falta(p, 0, margen) - (margen - 12)) < 1e-8);
   }
 });
 
-test("las palancas dicen «llegas con X» con la batería al llegar y «no llegas, te faltaría Y» con la misma regla", () => {
-  const a0 = base();
-  const a = { ...a0, soc0: salirParaLlegarCon(a0, -20) };          // necesaria
-  const ev = evaluarTrayecto(a);
-  assert.equal(ev.veredicto, "necesaria");
-  const x = textosTrayecto(trayecto(a, ev));
-  const al100 = ev.palancas.salirCon100;
-  const quedaC = Math.floor(al100.socFinCentral + 1e-9);
-  assert.ok(al100.socMinCentral >= MARGEN_RUTA, "la prueba necesita que salir al 100 % llegue");
-  assert.ok(sn(x.palancas[0]).startsWith(`Saliendo con el 100 % llegas con ${quedaC} %`));
-  // con un mínimo imposible de cumplir al llegar, la palanca dice cuánto falta (por el mínimo, no por el margen)
-  const b = { ...a, minimo: 99 };
-  const evb = evaluarTrayecto(b);
-  const xb = textosTrayecto(trayecto(b, evb), { minimo: 99 });
-  const falta = Math.ceil(99 - evb.palancas.salirCon100.socFinCentral - 1e-9);
-  assert.ok(sn(xb.palancas[0]).startsWith(`Saliendo con el 100 % no llegas, te faltaría ${falta} %`), xb.palancas[0]);
-  assert.match(sn(xb.palancas[0]), /\(no llegas con más frío y viento desfavorable\)\.$/);
+test("el escenario exigente (5 °C menos y 10 km/h más de viento) llega con menos batería que el previsto", () => {
+  const { previsto, exigente } = esc(base({ soc0: 60 }));
+  assert.ok(exigente.socFin < previsto.socFin);
+  assert.ok(exigente.socMin < previsto.socMin);
 });
 
+// ------------------------------------------------------------------------------------------------ gráfico (Resultados del Plan 02)
+
 test("gráfico: línea «margen 10 %» a todo lo ancho; el mínimo, un segmento corto al final y sin la línea ancha", () => {
-  const a = base({ soc0: 90, minimo: 20 });
-  const ev = evaluarTrayecto(a);
-  const t = trayecto(a, ev);
-  const svg = graficoSvg([t], { ancho: 720, minimo: 20 });
+  const r = resultadoBurgosSinParar();
+  const svg = graficoSvg([r], { ancho: 720, efectivo: efectivo({ minimo: 20 }) });
   const linea = (nombre) => {
     const m = new RegExp(`<line data-linea="${nombre}" x1="([\\d.]+)" y1="([\\d.]+)" x2="([\\d.]+)" y2="([\\d.]+)"`).exec(svg);
     assert.ok(m, `falta la línea ${nombre}`);
@@ -134,31 +106,17 @@ test("gráfico: línea «margen 10 %» a todo lo ancho; el mínimo, un segmento 
   assert.ok(Math.abs(minimo.x2 - (ml + pw)) < 0.1, "acaba en el borde derecho");
   assert.ok(minimo.y1 < margen.y1, "el 20 % queda por encima del 10 %");
   assert.ok(sn(svg).includes("mínimo al llegar 20 %"));
-  assert.ok(!sn(svg).includes("mínimo 20 %"), "ya no hay etiqueta del mínimo a lo ancho");
+  assert.ok(!sn(svg).includes("mínimo 20 %"), "no hay etiqueta del mínimo a lo ancho");
   assert.equal((svg.match(/data-linea="minimo"/g) ?? []).length, 1);
-  // sin mínimo, solo el margen; la zona «sin batería» y la línea del 0 siguen ahí
-  const sin = graficoSvg([t], { ancho: 720, minimo: 0 });
+  // sin mínimo, solo el margen
+  const sin = graficoSvg([r], { ancho: 720, efectivo: efectivo({ minimo: 0 }) });
   assert.ok(sin.includes('data-linea="margen"') && !sin.includes('data-linea="minimo"'));
-  assert.ok(sin.includes('data-linea="cero"'));
   assert.ok(!/NaN|undefined|Infinity/.test(svg + sin));
 });
 
-test("gráfico con zona «sin batería»: sigue sombreada y el margen no la rompe", () => {
-  const a = base({ soc0: 5 });
-  const ev = evaluarTrayecto(a);
-  assert.ok(ev.central.socMin < 0);
-  const svg = graficoSvg([trayecto(a, ev)], { ancho: 390, minimo: 20 });
-  assert.ok(svg.includes("sin batería"));
-  assert.ok(svg.includes('data-linea="cero"') && svg.includes('data-linea="margen"') && svg.includes('data-linea="minimo"'));
+test("gráfico de un trayecto sin plan que baja de 0 %: dibuja el margen y el mínimo y no escribe NaN", () => {
+  const r = resultadoBarcelonaSinPlan();
+  const svg = graficoSvg([r], { ancho: 390, efectivo: efectivo({ minimo: 20 }) });
+  assert.ok(svg.includes('data-linea="margen"') && svg.includes('data-linea="minimo"'));
   assert.ok(!/NaN|undefined|Infinity/.test(svg));
-});
-
-test("la definición del veredicto son exactamente dos líneas", () => {
-  const d = definicionVeredicto();
-  assert.equal(d.length, 2);
-  assert.deepEqual(d.map(sn), [
-    "Más frío y viento desfavorable: 5 °C menos y 10 km/h más de viento de cara.",
-    "Sin carga: llegas incluso así · Recomendada: solo con el tiempo previsto · Necesaria: no llegas.",
-  ]);
-  assert.ok(d[0].includes(`5${NB}°C`) && d[0].includes(`10${NB}km/h`));
 });

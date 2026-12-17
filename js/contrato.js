@@ -14,9 +14,12 @@ export const LIMITE_SIN_DATO = { autopista: 120, nacional: 90, urbana: 50 };
 // Escenario adverso (decisión del usuario, 27-nov): −5 °C y +10 km/h de viento de cara a la vez
 export const ADVERSO = { dT: -5, dVientoKmh: 10 };
 
-// Margen en ruta (decisión del usuario, 28-nov): en ningún punto del trayecto, llegada incluida, la batería baja de este %.
-// El «llegar con al menos» del usuario (minimo) se exige solo al llegar al destino.
-export const MARGEN_RUTA = 10;
+// Margen en ruta (usuario, 28-nov; ajuste desde el 16-dic-2026): en ningún punto del trayecto, llegada incluida, la batería baja de este %. Es un ajuste de «Configuración general»
+// (10 · 15 · 20 %; 10 de serie). El «llegar con al menos» del usuario (minimo) se exige solo al llegar al destino. Ver docs/CONTRATO.md § Plan 02.
+export const MARGENES = [10, 15, 20];
+export const MARGEN_DEFECTO = 10;
+/** «Llegar con al menos» (batería al llegar al destino) cuando el campo está vacío: 20 % (usuario, 16-dic-2026). */
+export const MINIMO_DEFECTO = 20;
 
 // Carga (parte 2, decisiones del usuario, 28-nov): ver docs/CONTRATO.md § Carga (parte 2)
 export const RADIO_CARGADOR_KM = 3;     // un cargador es candidato si está a ≤ 3 km en línea recta del centro de algún tramo
@@ -30,23 +33,39 @@ export const TOMAS_MIN_DEFECTO = 2;
 export const RADIO_CARGA_DESTINO_KM = 10; // la carga en el destino (primera parada de la vuelta) admite cargadores a ≤ 10 km del destino
 export const FACTOR_DESVIO = 1.3;       // km de desvío = 2 × FACTOR_DESVIO × distancia en línea recta
 export const V_DESVIO_KMH = 40;         // velocidad del desvío
-export const PENALIZACION_PARADA_MIN = 20; // usuario, 28-nov («Bilbao-Madrid 2 paradas ni hablar»): al ELEGIR el plan, cada parada cuenta 20 min (los 10 de gestión que se muestran + 10 de preferir menos paradas)
-// «Paradas» del plan (usuario, 11-dic): tres niveles de «menos paradas» = cuántos minutos cuenta cada parada AL ELEGIR entre planes (el tiempo que se muestra no cambia: sigue siendo MIN_POR_PARADA por parada).
-// «rapido» («Las justas para ir más rápido») = 10, solo los minutos de gestión, sin preferencia por menos paradas: la llegada más rápida por el reloj · «equilibrado» = PENALIZACION_PARADA_MIN (20; el de por defecto hasta el 11-dic) · «minimas» («Las menos posibles») = 40.
-// Por defecto, «rapido» (usuario, 11-dic: como la «Llegada más rápida» que otras apps traen por defecto).
-export const NIVELES_PARADAS = ["rapido", "equilibrado", "minimas"];
-export const NIVEL_PARADAS_DEFECTO = "rapido";
-export const PENALIZACION_NIVEL_MIN = { rapido: 10, equilibrado: PENALIZACION_PARADA_MIN, minimas: 40 };
+// «Prioridad» del viaje (Plan 03, usuario, 16-dic-2026): dos opciones exactas. «tiempo» (por defecto) = el plan que llega antes (conducir + cargar + desvíos + MIN_POR_PARADA por parada).
+// «paradas» = el menor número de paradas y, entre esos planes, el más rápido. Nada de penalizaciones de 10/20/40 min por parada.
+export const PRIORIDADES = ["tiempo", "paradas"];
+export const PRIORIDAD_DEFECTO = "tiempo";
 export const MIN_POR_PARADA = 10;       // penalización fija por parada, en minutos (aparcar, enchufar, pagar; decisión del usuario, 28-nov: 10)
 export const MARGEN_EMPATE_MIN = 5;     // dos planes a ±5 min o menos están empatados: gana el de menos paradas del censo (más de la lista revisada)
 export const TOPE_CARGA = 80;           // no se carga por encima de este % (salvo que ningún plan quepa; entonces 100)
 export const EFICIENCIA_CARGA = 0.95;   // a la batería llega el 95 % de lo que entrega el cargador
 export const MAX_PARADAS = 8;           // tope de paradas que busca el planificador (no es decisión del usuario)
+// Parada solo para cumplir el «Llegar con al menos» (usuario, 17-dic-2026): si sin parar la batería nunca baja del margen y solo la llegada queda por debajo del mínimo, y la única parada que añadiría el plan
+// está a ≤ este número de km de ruta del destino, no se para: sale sin paradas con un aviso («carga al llegar»). Ver docs/CONTRATO.md § «Parada solo para el mínimo».
+export const PARADA_MINIMO_CERCA_KM = 15;
 
-// Formas de pago («Cómo pagas»): son las claves de `precios` de datos/cargadores.json. Por defecto, la tarjeta Toyota Go.
-// «directo» = pago directo en el cargador (sin tarjeta Toyota): va la primera en el selector; el valor por defecto sigue siendo la tarjeta Toyota Go.
+// Formas de pago: son las claves de `precios` de datos/cargadores.json. «directo» = pago directo en el cargador (sin tarjeta Toyota).
 export const PAGOS = ["directo", "toyota_go", "toyota_active", "toyota_activeplus", "zunder_app", "tesla_app"];
-export const PAGO_DEFECTO = "toyota_go";
+
+// Redes de carga y tarjetas (Plan 03, usuario, 16-dic-2026). La RED de una estación es su `operador` partido por " | ". Las preferidas son de la configuración general (se eligen entre las MAX_REDES_PREFERIDAS
+// mayores); en el viaje se pueden añadir hasta MAX_REDES_ANADIDAS más y desmarcar las preferidas. Sin ninguna red elegida valen todas.
+export const MAX_REDES_PREFERIDAS = 12;
+export const MAX_REDES_ANADIDAS = 5;
+export const SEPARADOR_REDES = " | ";
+// Uso de las tarjetas (ajuste del viaje): «flexible» (por defecto) prefiere los cargadores donde vale alguna tarjeta del usuario sin añadir paradas y con hasta PENALIZACION_TARJETA_MIN min de tolerancia por parada;
+// «solo» = solo los cargadores donde vale alguna.
+export const MODOS_TARJETAS = ["flexible", "solo"];
+export const MODO_TARJETAS_DEFECTO = "flexible";
+export const PENALIZACION_TARJETA_MIN = 10;
+// «Plan B» de cada parada (usuario, 17-dic-2026): el cargador al que ir si el de la parada falla al llegar. Ver docs/CONTRATO.md § «Plan B».
+export const PLAN_B_LLEGADA_MIN_PCT = 3; // se llega al plan B con al menos este % de batería (y en ningún punto del camino baja de él)
+export const PLAN_B_ATRAS_KM = 10;       // se admiten cargadores hasta 10 km de ruta por DETRÁS de la parada (se puede volver un poco)
+export const PLAN_B_MISMO_SITIO_KM = 0.15; // a ≤ 150 m del cargador de la parada es el mismo sitio: no vale de plan B
+export const PLAN_B_MISMO_OPERADOR_KM = 1; // del mismo operador y a ≤ 1 km también es el mismo sitio (el gemelo del otro sentido de la autovía: comparte la avería de red)
+// Ajustes guardados (claves `calcConsumo:*`: no se renombran, ver CLAUDE.md)
+export const CLAVE_AJUSTES = `${PREFIJO}ajustes:v1`;
 
 // Privacidad (decisión del usuario, 27-nov): ~100 m en los extremos
 export const DECIMALES_EXTREMOS = 3;

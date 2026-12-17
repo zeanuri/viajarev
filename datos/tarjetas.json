@@ -1,0 +1,251 @@
+{
+  "version": 1,
+  "actualizado": "2026-12-17",
+  "nota": "Precios orientativos de carga rápida en corriente continua, IVA incluido, sin cuotas; compruébalos en la app de cada tarjeta. Un precio puede valer solo para una potencia (`tramos`: `desdeKw` y `precio`) y es aproximado (`aprox`) si la fuente dice «desde» o no lo ata a la potencia de la estación. La validez de las tarjetas de itinerancia («redes»: «todas») se da por buena según lo que dice cada emisor; `excluye` lista las redes donde no vale (Tesla se paga siempre en la app de Tesla). Una red que no exista en los datos simplemente no casa con ninguna estación.",
+  "tarjetas": [
+    {
+      "id": "iberdrola",
+      "nombre": "Iberdrola (app Movilidad Iberdrola)",
+      "tipo": "red",
+      "redes": ["Iberdrola", "bp pulse"],
+      "precios": { "porDefecto": null, "porRed": {} },
+      "cuota": null,
+      "fuente": "https://www.iberdrola.es/blog/transporte/aplicacion-recarga-publica-iberdrola",
+      "fecha": "2026-12-16"
+    },
+    {
+      "id": "waylet",
+      "nombre": "Waylet (Repsol)",
+      "tipo": "itinerancia",
+      "redes": ["Repsol", "Atlante", "IONITY", "Zunder"],
+      "precios": { "porDefecto": null, "porRed": { "Repsol": { "tramos": [{ "desdeKw": 150, "precio": 0.62 }, { "desdeKw": 0, "precio": 0.48, "aprox": true }] } } },
+      "cuota": "Tarifas de movilidad de 44 a 99,99 €/30 días con kWh incluidos",
+      "nota": "Repsol publica 0,62 €/kWh en recarga ultrarrápida y «desde 0,48 €/kWh» en rápida, sin decir los kW de cada una: se toma 150 kW como el corte de la ultrarrápida.",
+      "fuente": "https://www.repsol.es/particulares/vehiculos/movilidad-electrica/recarga-fuera-de-casa/",
+      "fecha": "2026-12-17"
+    },
+    {
+      "id": "endesa-x-way",
+      "nombre": "Endesa X Way (app Endesa On Your Way)",
+      "tipo": "red",
+      "redes": ["Endesa"],
+      "precios": { "porDefecto": 0.55, "porRed": {} },
+      "cuota": "e-Smart 2,99 €/mes (−20 %) y e-Smart Plus 13,89 €/mes (−50 %); de 23:00 a 07:00 la carga cuesta 0,39 €/kWh",
+      "fuente": "https://www.endesaxway.com/content/dam/endesa-x-way/pdfs/TarifarioEE_2025_07.03.pdf",
+      "fecha": "2026-12-16"
+    },
+    {
+      "id": "zunder",
+      "nombre": "Zunder (app y eZCard)",
+      "tipo": "red",
+      "redes": ["Zunder"],
+      "precios": { "porDefecto": null, "porRed": {} },
+      "cuota": "Easy 1,99 €/mes (−14 %) y Pro 11,99 €/mes (−29 %); el precio depende de la estación y de la hora",
+      "fuente": "https://www.zunder.com/usuario-ve/",
+      "fecha": "2026-12-16"
+    },
+    {
+      "id": "tesla",
+      "nombre": "Tesla (app y Supercargadores)",
+      "tipo": "red",
+      "redes": ["Tesla"],
+      "precios": { "porDefecto": null, "porRed": {} },
+      "cuota": null,
+      "fuente": "https://www.tesla.com/es_es/support/charging/supercharging",
+      "fecha": "2026-12-16"
+    },
+    {
+      "id": "ionity",
+      "nombre": "IONITY (app)",
+      "tipo": "red",
+      "redes": ["IONITY"],
+      "precios": { "porDefecto": 0.62, "porRed": {}, "aprox": true },
+      "cuota": "IONITY Direct (tarjeta o QR) desde 0,66 €/kWh; Motion 5,99 €/mes, desde 0,47 €/kWh; Power 11,99 €/mes, desde 0,37 €/kWh",
+      "nota": "Todos los precios de IONITY son «desde»: el de cada punto de carga puede ser más alto.",
+      "fuente": "https://www.ionity.eu/es/suscripciones",
+      "fecha": "2026-12-17"
+    },
+    {
+      "id": "wenea",
+      "nombre": "Wenea",
+      "tipo": "red",
+      "redes": ["Wenea"],
+      "precios": { "porDefecto": { "tramos": [{ "desdeKw": 150, "precio": 0.59 }, { "desdeKw": 0, "precio": 0.49 }] }, "porRed": {} },
+      "cuota": "Suscripción Everyday (en la app): 0,37 €/kWh en corriente continua hasta 149 kW y 0,44 €/kWh desde 150 kW",
+      "nota": "Las estaciones propias de Wenea tienen tarifa uniforme; las que opera con otras compañías pueden tener otros precios.",
+      "fuente": "https://wenea.com/carga-con-wenea/tarifas-de-carga/",
+      "fecha": "2026-12-17"
+    },
+    {
+      "id": "powerdot",
+      "nombre": "Powerdot",
+      "tipo": "red",
+      "redes": ["Powerdot"],
+      "precios": { "porDefecto": null, "porRed": {} },
+      "cuota": null,
+      "fuente": "https://www.powerdot.eu/es/faq",
+      "fecha": "2026-12-16"
+    },
+    {
+      "id": "eranovum",
+      "nombre": "Eranovum (app)",
+      "tipo": "red",
+      "redes": ["Eranovum"],
+      "precios": { "porDefecto": { "tramos": [{ "desdeKw": 150, "precio": { "porHora": [{ "de": 0, "a": 9, "precio": 0.55 }, { "de": 9, "a": 16, "precio": 0.49 }, { "de": 16, "a": 24, "precio": 0.55 }] } }, { "desdeKw": 100, "precio": { "porHora": [{ "de": 0, "a": 9, "precio": 0.5 }, { "de": 9, "a": 16, "precio": 0.46 }, { "de": 16, "a": 24, "precio": 0.5 }] } }, { "desdeKw": 50, "precio": { "porHora": [{ "de": 0, "a": 9, "precio": 0.46 }, { "de": 9, "a": 16, "precio": 0.43 }, { "de": 16, "a": 24, "precio": 0.46 }] } }] }, "porRed": {} },
+      "cuota": null,
+      "nota": "Precio por potencia y hora (horario solar de 9 a 16 h; el resto del día, nocturno), igual todos los días; los 91-99 kW no figuran en la tabla y se tratan como 50-90 kW.",
+      "fuente": "https://eranovum.energy/es/nuestras-tarifas/",
+      "fecha": "2026-12-17"
+    },
+    {
+      "id": "etecnic",
+      "nombre": "Etecnic (app EVcharge)",
+      "tipo": "red",
+      "redes": ["Etecnic"],
+      "precios": { "porDefecto": null, "porRed": {} },
+      "cuota": null,
+      "fuente": "https://etecnic.es/noticias/vive-etecnic/preguntas-frecuentes-sobre-movilidad-electrica/",
+      "fecha": "2026-12-16"
+    },
+    {
+      "id": "totalenergies",
+      "nombre": "TotalEnergies (app Charge Europe)",
+      "tipo": "red",
+      "redes": ["TotalEnergies"],
+      "precios": { "porDefecto": null, "porRed": {} },
+      "cuota": null,
+      "fuente": "https://evcharging.totalenergies.es/es/promo-nocturna",
+      "fecha": "2026-12-16"
+    },
+    {
+      "id": "atlante",
+      "nombre": "Atlante (app myAtlante)",
+      "tipo": "red",
+      "redes": ["Atlante"],
+      "precios": { "porDefecto": null, "porRed": {} },
+      "cuota": "AtlanteGo 9,99 €/mes: 0,34 €/kWh en estaciones Atlante",
+      "fuente": "https://atlante.energy/es/myatlante-app/",
+      "fecha": "2026-12-16"
+    },
+    {
+      "id": "acciona",
+      "nombre": "Acciona (app de recarga)",
+      "tipo": "red",
+      "redes": ["Acciona"],
+      "precios": { "porDefecto": 0.55, "porRed": {} },
+      "cuota": null,
+      "fuente": "https://recarga.acciona.com/",
+      "fecha": "2026-12-16"
+    },
+    {
+      "id": "electromaps",
+      "nombre": "Electromaps (app y tarjeta Electropass)",
+      "tipo": "itinerancia",
+      "redes": "todas",
+      "excluye": ["Tesla"],
+      "precios": { "porDefecto": null, "porRed": {} },
+      "cuota": null,
+      "fuente": "https://www.electromaps.com/es/faqs",
+      "fecha": "2026-12-16"
+    },
+    {
+      "id": "chargemap",
+      "nombre": "Chargemap Pass",
+      "tipo": "itinerancia",
+      "redes": "todas",
+      "excluye": ["Tesla"],
+      "precios": { "porDefecto": null, "porRed": {} },
+      "cuota": "Chargemap Boost: sin la comisión de alrededor del 10 % sobre el precio de la red",
+      "fuente": "https://chargemap.com/es-es/price",
+      "fecha": "2026-12-16"
+    },
+    {
+      "id": "plugsurfing",
+      "nombre": "Plugsurfing",
+      "tipo": "itinerancia",
+      "redes": "todas",
+      "excluye": ["Tesla"],
+      "precios": { "porDefecto": null, "porRed": {} },
+      "cuota": null,
+      "fuente": "https://support.plugsurfing.com/hc/en-us/articles/11002150340253-How-are-charging-prices-calculated",
+      "fecha": "2026-12-16"
+    },
+    {
+      "id": "toyota-charging",
+      "nombre": "Toyota Charging Network (tarifa Go)",
+      "tipo": "itinerancia",
+      "redes": "todas",
+      "excluye": ["Tesla", "Carrefour", "BSM", "Galp", "Plenoil", "Prio Recharge", "Bonpreu"],
+      "precios": { "porDefecto": null, "porRed": {} },
+      "cuota": "Active 4,95 €/mes (−5 %, −15 % en socios) y Active+ 9,95 €/mes (−10 %, −25 % en socios); Go cobra 9,95 € de activación",
+      "fuente": "https://www.toyota-charging-network.eu/web/es/toyota-es/tariffs",
+      "fecha": "2026-12-16"
+    },
+    {
+      "id": "hyundai-charge",
+      "nombre": "Charge myHyundai (tarifa Flex)",
+      "tipo": "itinerancia",
+      "redes": "todas",
+      "excluye": ["Tesla"],
+      "precios": { "porDefecto": null, "porRed": {} },
+      "cuota": "Smart 9,99 €/mes (−10 %, −30 % en socios); Flex suma 0,59 € por sesión",
+      "fuente": "https://chargemyhyundai.com/web/es/hyundai-es/tariffs",
+      "fecha": "2026-12-16"
+    },
+    {
+      "id": "kia-charge",
+      "nombre": "Kia Charge (tarifa Easy)",
+      "tipo": "itinerancia",
+      "redes": "todas",
+      "excluye": ["Tesla"],
+      "precios": { "porDefecto": null, "porRed": {} },
+      "cuota": "Advanced 9,99 €/mes: 0,42 €/kWh en corriente continua; Easy suma 0,59 € por sesión",
+      "fuente": "https://kiacharge.com/web/es/kia-es/tariffs",
+      "fecha": "2026-12-16"
+    },
+    {
+      "id": "mercedes-charge",
+      "nombre": "Mercedes-Benz Charge (MB.CHARGE Public S)",
+      "tipo": "itinerancia",
+      "redes": "todas",
+      "excluye": ["Tesla"],
+      "precios": { "porDefecto": null, "porRed": {} },
+      "cuota": "M 4,90 €/mes y L 9,90 €/mes: de 0,38 a 0,45 €/kWh en socios",
+      "fuente": "https://eu.charge.mercedes-benz.com/web/es/mb-es/tariffs",
+      "fecha": "2026-12-16"
+    },
+    {
+      "id": "bmw-charging",
+      "nombre": "BMW Charging y MINI Charging (tarifa Flex)",
+      "tipo": "itinerancia",
+      "redes": "todas",
+      "excluye": ["Tesla"],
+      "precios": { "porDefecto": null, "porRed": {} },
+      "cuota": "Active 4,99 €/mes: 0,45 €/kWh en corriente continua en socios",
+      "fuente": "https://bmw-public-charging.com/web/es/bmw-es/tariffs",
+      "fecha": "2026-12-16"
+    },
+    {
+      "id": "vw-we-charge",
+      "nombre": "Volkswagen We Charge (Basic)",
+      "tipo": "itinerancia",
+      "redes": "todas",
+      "excluye": ["Tesla"],
+      "precios": { "porDefecto": null, "porRed": {} },
+      "cuota": "Pro 17,99 €/mes: 0,50 €/kWh en corriente continua",
+      "fuente": "https://www.volkswagen.es/es/electricos-hibridos/carga-autonomia/we-charge.html",
+      "fecha": "2026-12-16"
+    },
+    {
+      "id": "renault-charge-pass",
+      "nombre": "Renault Charge Pass (Basic)",
+      "tipo": "itinerancia",
+      "redes": "todas",
+      "excluye": ["Tesla"],
+      "precios": { "porDefecto": null, "porRed": { "IONITY": 0.68, "Wenea": 0.46, "Zunder": 0.49 } },
+      "cuota": "Intense 4,99 €/mes: 0,39 €/kWh en IONITY, Wenea y Zunder",
+      "fuente": "https://www.renault.es/soluciones-carga/charge-pass.html",
+      "fecha": "2026-12-16"
+    }
+  ]
+}

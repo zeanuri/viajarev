@@ -7,20 +7,21 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { parametros, simular, tramosSinteticos, meteoFija, masa } from "../js/motor.js";
-import { evaluarTrayecto, evaluarViaje } from "../js/veredicto.js";
+import { simularEscenarios, llega } from "../js/veredicto.js";
 import {
-  MARGEN_RUTA, RADIO_CARGADOR_KM, RADIO_CARGA_DESTINO_KM, FACTOR_DESVIO, V_DESVIO_KMH, MIN_POR_PARADA, MARGEN_EMPATE_MIN, PENALIZACION_PARADA_MIN, TOPE_CARGA, EFICIENCIA_CARGA, PAGOS, PAGO_DEFECTO, POTENCIAS_MIN, POTENCIA_MIN_KW, TOMAS_MIN, TOMAS_MIN_DEFECTO, NIVELES_PARADAS, NIVEL_PARADAS_DEFECTO, PENALIZACION_NIVEL_MIN,
+  MARGEN_DEFECTO, RADIO_CARGADOR_KM, RADIO_CARGA_DESTINO_KM, FACTOR_DESVIO, V_DESVIO_KMH, MIN_POR_PARADA, MARGEN_EMPATE_MIN, TOPE_CARGA, EFICIENCIA_CARGA, PAGOS, POTENCIAS_MIN, POTENCIA_MIN_KW, TOMAS_MIN, TOMAS_MIN_DEFECTO, PRIORIDADES, PRIORIDAD_DEFECTO, PENALIZACION_TARJETA_MIN,
 } from "../js/contrato.js";
 import {
   planificar, puntuacion, cambiarParada, alternativas, candidatos, cercanos, precioDe, minutosCarga, potenciaCarga, puntosCurva, socNodos, distanciaKm, potenciaValida, tomasValida, tomasDe,
 } from "../js/carga.js";
-import { planificarViaje, cambiarParadaViaje, alternativasViaje, cargarDatosCarga } from "../js/calculo.js";
+import { cargarDatosCarga, evaluarViaje, alternativasDeParada } from "../js/calculo.js";
+import { fijarParada } from "../js/ajustes.js";
 import { esPrecioHorario, precioMaximo } from "../js/precios.js";
 import { indexarOperadores, cargadoresDeCenso } from "../js/censo.js";
-import { CAMPOS_FORMULARIO, guardadoDeFormulario, leerGuardado, indiceHuecoPor, lugarDeFavorito, nombreDeFavorito } from "../js/formulario.js";
-import { leerArgumentos, pagoDeArgumentos, socVueltaDeArgumentos, entradaDeArgumentos, potenciaMinDeArgumentos, tomasMinDeArgumentos, paradasDeArgumentos } from "../cli/calcular.mjs";
+import { CAMPOS_VIAJE, guardadoDeFormulario, leerGuardado, indiceHuecoPor, lugarDeFavorito, nombreDeFavorito } from "../js/formulario.js";
+import { leerArgumentos, socVueltaDeArgumentos, entradaDeArgumentos, potenciaMinDeArgumentos, tomasMinDeArgumentos, prioridadDeArgumentos } from "../cli/calcular.mjs";
 import {
-  textosPlan, textoParada, textoTotales, textoAlternativa, notaPrecioVariable, nombrePago, NB, NOTA_PLAN, MENSAJE_SIN_PLAN, MENSAJE_SIN_CARGADORES, MENSAJE_SIN_IDA, PARADAS_TEXTO,
+  textoParada, textoTotales, textoAlternativa, notaPrecioVariable, nombrePago, NB,
 } from "../js/vista.js";
 
 const aqui = dirname(fileURLToPath(import.meta.url));
@@ -31,6 +32,8 @@ const CURVA = leer("datos/curva_carga.json");
 const CARGADORES = leer("datos/cargadores.json");
 const SAL = Date.UTC(2026, 11, 1, 8, 0);
 const sn = (s) => s.replaceAll(NB, " ");
+/** Los textos de un plan: cada parada y el total, como los pinta la página (`textoParada` con la salida del trayecto y `textoTotales`). */
+const textosDe = (plan, kmTotal) => ({ paradas: plan.paradas.map((p) => textoParada(p, kmTotal ?? plan.kmTotal, { salidaMs: plan.salidaMs })), totales: textoTotales(plan) });
 const cerca = (a, b, tol = 1e-6, msg = "") => assert.ok(Math.abs(a - b) <= tol, `${msg} ${a} ≠ ${b} (±${tol})`);
 
 // ------------------------------------------------------------------------------------------------ fixtures
@@ -58,46 +61,76 @@ function cargador(id, km, { off = 0, potencia = 350, precios = { toyota_go: 0.6 
   };
 }
 
-const evaluarAdverso = (tramos, soc0, minimo = 0) =>
-  evaluarTrayecto({ tramos, P, crucero: 100, meteo, salidaMs: SAL, soc0, masaKg: masa(P), minimo }).adverso;
+/** El escenario con el que se planifica (el tiempo previsto: `previsto` de `simularEscenarios`). */
+const simPrevisto = (tramos, soc0) =>
+  simularEscenarios({ tramos, P, velocidad: { crucero: 100 }, meteo, salidaMs: SAL, soc0, masaKg: masa(P) }).previsto;
 
-// km de una recta llana con la que el escenario adverso gasta `pct` % de la batería
-const KWH_KM = evaluarAdverso(ruta(100), 100).kwh / 100;
+// km de una recta llana con la que el escenario gasta `pct` % de la batería
+const KWH_KM = simPrevisto(ruta(100), 100).kwh / 100;
 const kmPara = (pct) => (pct / 100) * BAT / KWH_KM;
 
-/** Argumentos de `planificar` para una recta que gasta `gasto` % en el escenario adverso. */
+/** Argumentos de `planificar` para una recta que gasta `gasto` % en el escenario. */
 function caso({ gasto, soc0, cargadores, minimo = 0, pago = "toyota_go", hacia = 1 }) {
   const tramos = ruta(kmPara(gasto), { hacia });
-  return { tramos, adverso: evaluarAdverso(tramos, soc0, minimo), soc0, cargadores, curva: CURVA, pago, minimo, P };
+  return { tramos, escenario: simPrevisto(tramos, soc0), soc0, cargadores, curva: CURVA, pago, minimo, P };
+}
+/** La vuelta de `caso`: la misma recta en sentido contrario, que sale del destino de la ida (donde puede cargar antes de volver: `cargaDestino`). */
+function casoVuelta({ gasto, ...resto }) {
+  return { ...caso({ gasto, hacia: -1, ...resto }), cargaDestino: { lat: 40 + kmPara(gasto) / KM_GRADO, lon: -3 } };
 }
 // posición (en % del gasto del trayecto) → km desde el inicio
 const en = (gasto, pct) => kmPara((gasto * pct) / 100);
 
+// Viajes completos (ida y vuelta) por `evaluarViaje`, con rutas rectas y cargadores a medida: un `obtenido` sin red.
+const DIA = 86_400_000;
+const SAL_EV = Date.UTC(2026, 11, 22, 8, 0); // martes
+const VUELTA_EV = SAL_EV + 8 * 3_600_000;
+const lugarEv = (km) => ({ lat: 40 + km / KM_GRADO, lon: -3 });
+function sintetico({ km, cargadores, festivos = new Set() }) {
+  const trayecto = (id, de, a, hacia, salidaMs) => {
+    const tramos = ruta(km, { hacia });
+    return { id, de, a, por: [], clave: id, ruta: { tramos, km, puntos: [], sinLimiteKm: 0, avisos: [] }, meteo, fuente: "manual", orientativo: false, salidaMs };
+  };
+  const A = { nombre: "A", ...lugarEv(0) };
+  const B = { nombre: "B", ...lugarEv(km) };
+  return {
+    secuencia: null, ahoraMs: SAL_EV - DIA,
+    entrada: { origen: A, destino: B, por: [], idaYVuelta: true, salidaMs: SAL_EV, vueltaMs: VUELTA_EV, meteoManual: { T: 8, v: 0, d: 0, p: 0 } },
+    trayectos: [trayecto("ida", A, B, 1, SAL_EV), trayecto("vuelta", B, A, -1, VUELTA_EV)],
+    datosCarga: { cargadores, curva: CURVA, censo: [], festivos }, errorDatos: null,
+  };
+}
+const ajustesEv = (general = {}, viaje = {}, solo = {}) => ({
+  general: { coche: { P, factorConsumo: 1, cargaMaxKw: 150 }, margen: 10, ...general },
+  viaje: { soc0: 70, salidaMs: SAL_EV, vueltaMs: VUELTA_EV, velocidadRelativa: 100, velocidadMaxima: null, minimo: 0, socVuelta: null, ocupantes: 0, equipajeKg: 50, ...viaje },
+  soloEsteViaje: solo,
+});
+
 /**
- * Comprobador independiente del plan: recorre la ruta con las `e` del adverso, cambia a cada parada la batería por la del plan
+ * Comprobador independiente del plan: recorre la ruta con las `e` del escenario, cambia a cada parada la batería por la del plan
  * y comprueba las reglas (10 % en todo punto, mínimo al llegar, tope de carga, lo justo) y las cifras del plan.
  */
-function verificar(plan, { adverso, soc0, minimo = 0 }, { tope = plan.topeUsado ?? TOPE_CARGA } = {}) {
+function verificar(plan, { escenario, soc0, minimo = 0 }, { tope = plan.topeUsado ?? TOPE_CARGA } = {}) {
   assert.ok(!plan.sinPlan, `plan sin solución: ${plan.sinPlan}`);
-  const e = adverso.filas.map((f) => f.e);
-  const kwhKm = adverso.kwh / adverso.km;
+  const e = escenario.filas.map((f) => f.e);
+  const kwhKm = escenario.kwh / escenario.km;
   let kwh = (soc0 / 100) * BAT;
   let pos = 0;
-  let minimoVisto = plan.paradas[0]?.enDestino ? Infinity : soc0; // la carga en el destino puede llegar por debajo del 10 % (≥ 0)
+  let minimoVisto = soc0;
   const aPct = () => (kwh / BAT) * 100;
   const avanzar = (hasta) => {
     for (; pos < hasta; pos++) { kwh = Math.min(BAT, kwh - e[pos]); minimoVisto = Math.min(minimoVisto, aPct()); }
   };
   let previoSale = null;
   plan.paradas.forEach((p, i) => {
-    const j = adverso.kmNodo.indexOf(p.km);
+    const j = escenario.kmNodo.indexOf(p.km);
     assert.ok(j >= pos, `la parada ${i} no va después de la anterior`);
     avanzar(j);
     kwh -= (p.desvioKm / 2) * kwhKm; // media vuelta de desvío hasta el cargador
-    if (!p.enDestino) minimoVisto = Math.min(minimoVisto, aPct());
+    minimoVisto = Math.min(minimoVisto, aPct());
     cerca(aPct(), p.llegaPct, 1e-7, `llegada a la parada ${i}`);
-    if (p.enDestino) assert.ok(i === 0 && p.llegaPct >= 0, "la carga en el destino es la primera y llega con ≥ 0 %");
-    else assert.ok(p.llegaPct >= MARGEN_RUTA - 1e-9, `llega con ${p.llegaPct} < 10 a la parada ${i}`);
+    if (p.enDestino) assert.ok(i === 0, "la carga en el destino es la primera");
+    assert.ok(p.llegaPct >= MARGEN_DEFECTO - 1e-9, `llega con ${p.llegaPct} < 10 a la parada ${i}`);
     assert.ok(p.salePct <= tope + 1e-9, `sale con ${p.salePct} > tope ${tope}`);
     assert.ok(p.salePct > p.llegaPct, "una parada tiene que cargar algo");
     assert.equal(p.sobre80, p.salePct > TOPE_CARGA + 1e-9);
@@ -108,8 +141,8 @@ function verificar(plan, { adverso, soc0, minimo = 0 }, { tope = plan.topeUsado 
   avanzar(e.length);
   minimoVisto = Math.min(minimoVisto, aPct());
   cerca(aPct(), plan.llegadaPct, 1e-7, "llegada al destino");
-  assert.ok(plan.llegadaPct >= Math.max(minimo, MARGEN_RUTA) - 1e-7, `llega con ${plan.llegadaPct}`);
-  assert.ok(minimoVisto >= MARGEN_RUTA - 1e-7, `baja a ${minimoVisto} %`);
+  assert.ok(plan.llegadaPct >= Math.max(minimo, MARGEN_DEFECTO) - 1e-7, `llega con ${plan.llegadaPct}`);
+  assert.ok(minimoVisto >= MARGEN_DEFECTO - 1e-7, `baja a ${minimoVisto} %`);
   return previoSale;
 }
 
@@ -119,9 +152,7 @@ test("constantes de la carga fijadas por el usuario", () => {
   assert.equal(RADIO_CARGA_DESTINO_KM, 10);
   assert.deepEqual([RADIO_CARGADOR_KM, FACTOR_DESVIO, V_DESVIO_KMH, MIN_POR_PARADA, TOPE_CARGA, EFICIENCIA_CARGA], [3, 1.3, 40, 10, 80, 0.95]);
   assert.equal(MARGEN_EMPATE_MIN, 5);
-  assert.equal(PENALIZACION_PARADA_MIN, 20);
-  assert.equal(PAGO_DEFECTO, "toyota_go");
-  assert.deepEqual(PAGOS, ["directo", "toyota_go", "toyota_active", "toyota_activeplus", "zunder_app", "tesla_app"], "el pago directo va el primero; el de por defecto sigue siendo toyota_go");
+  assert.deepEqual(PAGOS, ["directo", "toyota_go", "toyota_active", "toyota_activeplus", "zunder_app", "tesla_app"], "el pago directo va el primero");
 });
 
 test("candidatos: a ≤ 3 km de algún tramo, con su km, su desvío (2 × 1,3 × distancia) y la forma de pago", () => {
@@ -150,7 +181,7 @@ test("candidatos: a ≤ 3 km de algún tramo, con su km, su desvío (2 × 1,3 ×
 test("1. no llega sin parar: propone el cargador del medio, llega con ≥ 10 %, carga lo justo y no pasa del 80 %", () => {
   const gasto = 100;
   const a = caso({ gasto, soc0: 70, cargadores: [cargador("medio", en(gasto, 50))] });
-  assert.ok(a.adverso.socFin < MARGEN_RUTA, "sin parar no llega");
+  assert.ok(a.escenario.socFin < MARGEN_DEFECTO, "sin parar no llega");
   const plan = planificar(a);
   assert.equal(plan.paradas.length, 1);
   assert.equal(plan.paradas[0].id, "medio");
@@ -158,7 +189,7 @@ test("1. no llega sin parar: propone el cargador del medio, llega con ≥ 10 %, 
   verificar(plan, a);
   const p = plan.paradas[0];
   assert.ok(p.llegaPct >= 10 && p.salePct <= 80);
-  const consumoSegunda = a.adverso.socNodo[a.adverso.kmNodo.indexOf(p.km)] - a.adverso.socNodo.at(-1);
+  const consumoSegunda = a.escenario.socNodo[a.escenario.kmNodo.indexOf(p.km)] - a.escenario.socNodo.at(-1);
   cerca(p.salePct, 10 + consumoSegunda, 1e-6, "carga lo justo para llegar con el 10 %");
   cerca(plan.llegadaPct, 10, 1e-6);
   // con un mínimo del usuario se llega con él (y se carga lo justo para eso)
@@ -175,10 +206,15 @@ test("sin hace falta parar: plan sin paradas, aunque no haya cargadores", () => 
   const plan = planificar(a);
   assert.equal(plan.paradas.length, 0);
   assert.equal(plan.sinPlan, undefined);
-  cerca(plan.llegadaPct, a.adverso.socFin, 1e-9);
+  cerca(plan.llegadaPct, a.escenario.socFin, 1e-9);
   assert.equal(plan.euros, 0);
   assert.equal(plan.minutosTotal, plan.minutosConducir);
-  assert.equal(sn(textosPlan(plan, { pago: "toyota_go", kmTotal: 100 }).vacio), `Sin paradas: llegas con ${Math.floor(a.adverso.socFin + 1e-9)} %.`);
+});
+
+test("`adverso` se sigue aceptando como sinónimo de `escenario` (llamadas de antes)", () => {
+  const a = caso({ gasto: 100, soc0: 70, cargadores: [cargador("medio", en(100, 50))] });
+  const { escenario, ...resto } = a;
+  assert.deepEqual(planificar({ ...resto, adverso: escenario }), planificar(a));
 });
 
 // ------------------------------------------------------------------------------------------------ 2. dos candidatos
@@ -231,20 +267,19 @@ test("4. solo cabe un plan cargando por encima del 80 %: topeUsado 100 y el text
   assert.equal(plan.topeUsado, 100);
   assert.ok(plan.paradas[0].salePct > 80 && plan.paradas[0].sobre80);
   verificar(plan, a);
-  const t = textosPlan(plan, { pago: "toyota_go", kmTotal: a.adverso.km });
-  assert.match(sn(t.paradas[0].texto), /cargas hasta el 8\d %, más lenta por encima del 80 %/);
+  assert.match(sn(textoParada(plan.paradas[0], a.escenario.km).texto), /cargas hasta el 8\d %, más lenta por encima del 80 %/);
   // con el 80 % bastaba: sin esa frase
   const b = caso({ gasto, soc0: 70, cargadores: [cargador("medio", en(gasto, 50))], minimo: 25 });
-  assert.ok(!sn(textosPlan(planificar(b), { pago: "toyota_go", kmTotal: b.adverso.km }).paradas[0].texto).includes("más lenta"));
+  assert.ok(!sn(textoParada(planificar(b).paradas[0], b.escenario.km).texto).includes("más lenta"));
 });
 
-test("cargar por encima del 80 % vale si ahorra paradas (usuario, 28-nov): 1 parada al 100 % gana a 2 al 80 % solo si puntúa mejor por más del margen", () => {
+test("cargar por encima del 80 % vale si ahorra paradas (usuario, 28-nov): con «paradas», 1 parada al 100 % gana a 2 al 80 %; con «tiempo» (17-dic-2026), si tiene menos paradas y llega antes, o llega antes por más del margen", () => {
   const gasto = 100;
   // mínimo 35 con la parada a mitad de ruta exige salir de ella con el 85 %: o 1 parada por encima del 80 %, o 2 al 80 %
-  // (con «Paradas: equilibrado», la regla del 28-nov; por defecto, «rapido», ganan las dos paradas al 80 %, que llegan antes)
+  // (con la prioridad «paradas», una sola parada; por defecto, «tiempo», también: tiene menos paradas y llega antes, aunque sea por menos de 5 min: regla del 17-dic-2026)
   const rapido = [30, 50, 70].map((p) => cargador(`r${p}`, en(gasto, p)));
-  const a = { ...caso({ gasto, soc0: 70, cargadores: rapido, minimo: 35 }), menosParadas: "equilibrado" };
-  assert.equal(planificar({ ...a, menosParadas: undefined }).topeUsado, TOPE_CARGA, "por defecto («rapido»): dos paradas al 80 %");
+  const a = { ...caso({ gasto, soc0: 70, cargadores: rapido, minimo: 35 }), prioridad: "paradas" };
+  assert.equal(planificar({ ...a, prioridad: undefined }).topeUsado, 100, "por defecto («tiempo»): una parada al 85 %, con menos paradas y llegando antes");
   const uno = planificar(a);
   verificar(uno, a);
   assert.equal(uno.topeUsado, 100);
@@ -254,19 +289,22 @@ test("cargar por encima del 80 % vale si ahorra paradas (usuario, 28-nov): 1 par
   const dos = planificar({ ...a, cargadores: rapido.filter((c) => c.id !== "r50") });
   assert.equal(dos.topeUsado, TOPE_CARGA);
   assert.equal(dos.paradas.length, 2);
-  assert.ok(puntuacion(dos, "equilibrado") - puntuacion(uno, "equilibrado") > MARGEN_EMPATE_MIN, `${puntuacion(dos, "equilibrado")} frente a ${puntuacion(uno, "equilibrado")}`);
-  // la puntuación cuenta PENALIZACION_PARADA_MIN por parada; el tiempo mostrado, MIN_POR_PARADA
-  cerca(puntuacion(uno, "equilibrado"), uno.minutosTotal + (PENALIZACION_PARADA_MIN - MIN_POR_PARADA) * uno.paradas.length, 1e-9);
-  // lo mismo con la parada del 100 % en un cargador lento de 50 kW: cargar tanto es largo y ahora ganan las dos paradas rápidas al 80 %
+  const tiempo = planificar({ ...a, prioridad: "tiempo" });
+  assert.deepEqual(tiempo.paradas.map((p) => p.id), ["r50"], "«tiempo»: la parada al 85 %, porque tiene menos paradas y llega antes");
+  assert.equal(tiempo.topeUsado, 100);
+  assert.ok(tiempo.minutosTotal < dos.minutosTotal, "y llega antes que los planes de dos paradas al 80 %");
+  // si la de 100 % llegara más tarde, no ganaría con «tiempo» aunque tuviera menos paradas (el caso lento de abajo)
+  // lo mismo con la parada del 100 % en un cargador lento de 50 kW: cargar tanto es largo; con «tiempo» ganan las dos paradas rápidas al 80 %, con «paradas», la única
   const lento = [cargador("a", en(gasto, 30)), cargador("b", en(gasto, 50), { potencia: 50 }), cargador("c", en(gasto, 70))];
-  const b = { ...caso({ gasto, soc0: 70, cargadores: lento, minimo: 35 }), menosParadas: "equilibrado" };
+  const b = caso({ gasto, soc0: 70, cargadores: lento, minimo: 35 });
   const mal = planificar(b);
   verificar(mal, b);
   assert.equal(mal.topeUsado, TOPE_CARGA);
-  assert.deepEqual(mal.paradas.map((p) => p.id), ["a", "c"]);
+  assert.deepEqual(mal.paradas.map((p) => p.id), ["a", "c"], "«tiempo»: el de 100 % no gana porque no llega antes por más del margen");
   const solo = planificar({ ...b, cargadores: [lento[1]] });
   assert.equal(solo.topeUsado, 100, "con solo el lento, la única opción es una parada al 100 %");
-  assert.ok(puntuacion(solo, "equilibrado") - puntuacion(mal, "equilibrado") > MARGEN_EMPATE_MIN, "el de 100 % no gana: no mejora por más del margen");
+  assert.ok(solo.minutosTotal - mal.minutosTotal > MARGEN_EMPATE_MIN, "el de 100 % tarda más por más del margen");
+  assert.deepEqual(planificar({ ...b, prioridad: "paradas" }).paradas.map((p) => p.id), ["b"], "«paradas»: una parada al 100 % gana a dos al 80 %");
   // con el 80 % bastando, el tope 80 % se mantiene
   const basta = planificar(caso({ gasto, soc0: 70, cargadores: rapido, minimo: 25 }));
   assert.equal(basta.paradas.length, 1);
@@ -276,24 +314,19 @@ test("cargar por encima del 80 % vale si ahorra paradas (usuario, 28-nov): 1 par
 
 // ------------------------------------------------------------------------------------------------ 5. mensajes
 
-test("5. sin cargadores a 3 km: el mensaje de «no hay cargadores»; con cargadores pero sin plan: el de «no se puede»", () => {
+test("5. sin cargadores a 3 km: «sin_cargadores»; con cargadores pero sin plan: «imposible»; con otra forma de pago: «pago»", () => {
   const gasto = 100;
   const lejos = caso({ gasto, soc0: 70, cargadores: [cargador("lejos", en(gasto, 50), { off: 10 })] });
   const p1 = planificar(lejos);
   assert.equal(p1.sinPlan, "sin_cargadores");
   assert.equal(p1.paradas.length, 0);
-  assert.equal(textosPlan(p1, { pago: "toyota_go" }).mensaje, "No hay cargadores rápidos en esta ruta.");
-  assert.equal(MENSAJE_SIN_CARGADORES, textosPlan(p1, {}).mensaje);
   // hay uno cerca, pero a 95 % del camino: no se llega a él con el 10 %
   const tarde = caso({ gasto, soc0: 70, cargadores: [cargador("tarde", en(gasto, 95))] });
   const p2 = planificar(tarde);
   assert.equal(p2.sinPlan, "imposible");
-  assert.equal(textosPlan(p2, { pago: "toyota_go", id: "ida" }).mensaje, "Con los cargadores rápidos conocidos no se puede hacer este trayecto.");
-  assert.equal(MENSAJE_SIN_PLAN, textosPlan(p2, { id: "ida" }).mensaje);
   // hay cargadores cerca pero la forma de pago los deja fuera: lo dice con el nombre de la forma de pago
   const pago = planificar({ ...lejos, cargadores: [cargador("x", en(gasto, 50), { precios: { zunder_app: 0.5 } })] });
   assert.equal(pago.sinPlan, "pago");
-  assert.match(textosPlan(pago, { pago: "toyota_go" }).mensaje, /^Con «Tarjeta Toyota Go» no hay ningún cargador rápido en esta ruta\.$/);
   // la salida por debajo del 10 % tampoco tiene plan
   const baja = planificar(caso({ gasto, soc0: 8, cargadores: [cargador("m", en(gasto, 1))] }));
   assert.equal(baja.sinPlan, "imposible");
@@ -425,211 +458,140 @@ test("planificar con `preferir`: mantiene las paradas de un plan anterior si sig
   assert.equal(planificar({ ...a, preferir: [] }).paradas[0].id, mejor.paradas[0].id);
 });
 
-// ------------------------------------------------------------------------------------------------ 9. ida y vuelta
+// ------------------------------------------------------------------------------------------------ 9. ida y vuelta (evaluarViaje) y carga en el destino
 
-// El plan se calcula con el escenario CENTRAL (el tiempo previsto). Estas pruebas están calibradas con el consumo del adverso (`en(gasto, p)`, `kmPara`),
-// así que aquí el central se sustituye por el adverso (mismo consumo, mismo reparto de cargadores); que el plan usa de verdad el central lo prueba
-// «el plan usa el escenario central» más abajo, con una evaluación real donde central y adverso difieren.
-function viajeDe({ gasto, soc0, minimo, ida: idaOps = {}, vuelta: vueltaOps = {}, central = false, socVuelta = null }) {
-  const km = kmPara(gasto);
-  const tIda = ruta(km, { hacia: 1 });
-  const tVuelta = ruta(km, { hacia: -1 });
-  const comun = { P, crucero: 100, meteo, salidaMs: SAL, masaKg: masa(P), minimo };
-  const ev = evaluarViaje({ ida: { ...comun, tramos: tIda, soc0 }, vuelta: { ...comun, tramos: tVuelta, soc0: 0 }, socVuelta });
-  return {
-    entrada: socVuelta === null ? { minimo } : { minimo, socVuelta }, // «Salgo de vuelta con N %» (opcional)
-    trayectos: [
-      { id: "ida", de: { nombre: "A", lat: 40, lon: -3 }, a: { nombre: "B", lat: 40 + km / KM_GRADO, lon: -3 }, salidaMs: SAL, km, tramos: tIda, evaluacion: central ? ev.ida : { ...ev.ida, central: ev.ida.adverso }, ...idaOps },
-      { id: "vuelta", de: { nombre: "B", lat: 40 + km / KM_GRADO, lon: -3 }, a: { nombre: "A", lat: 40, lon: -3 }, salidaMs: SAL, km, tramos: tVuelta, evaluacion: central ? ev.vuelta : { ...ev.vuelta, central: ev.vuelta.adverso }, ...vueltaOps },
-    ],
-  };
-}
-
-test("9. ida y vuelta: la vuelta sale con el % con el que acaba el plan de la ida", () => {
+test("9. ida y vuelta: la vuelta sale con lo que deja el plan de la ida; cambiar una parada de un trayecto no toca la otra", () => {
   const gasto = 100;
   const cargadores = [10, 48, 50, 55, 90].map((p) => cargador(`c${p}`, en(gasto, p)));
-  const datos = { cargadores, curva: CURVA, P };
-  const viaje = viajeDe({ gasto, soc0: 70, minimo: 25 });
-  const estado = planificarViaje(viaje, datos, { pago: "toyota_go" });
-  assert.equal(estado.pago, "toyota_go");
-  assert.equal(estado.ida.paradas.length, 1);
-  cerca(estado.ida.llegadaPct, 25, 1e-6, "la ida llega con el mínimo");
-  assert.equal(estado.vuelta.salidaPct, estado.ida.llegadaPct);
-  verificar(estado.ida, { adverso: viaje.trayectos[0].evaluacion.adverso, soc0: 70, minimo: 25 });
-  verificar(estado.vuelta, { adverso: viaje.trayectos[1].evaluacion.adverso, soc0: estado.ida.llegadaPct, minimo: 25 });
-  assert.ok(estado.vuelta.paradas.length >= 2, "con el 25 % la vuelta necesita un cargador al principio y otro a mitad");
-  // la ida cambia de parada con otra alternativa que la deja con el mismo % al llegar: la vuelta no se toca
-  const alts = alternativasViaje(viaje, estado, "ida", 0, datos);
+  const obt = sintetico({ km: kmPara(gasto), cargadores });
+  const aj = ajustesEv({}, { soc0: 70, minimo: 25 });
+  const ev = evaluarViaje(obt, aj);
+  const [ida, vuelta] = ev.trayectos;
+  assert.equal(ida.estado, "con_paradas");
+  assert.equal(ida.paradas.length, 1);
+  assert.ok(ida.bateria.finalPct >= 25 - 1e-6, "la ida llega con el mínimo");
+  cerca(vuelta.bateria.salidaPct, ida.bateria.finalPct, 1e-9);
+  assert.equal(vuelta.estado, "con_paradas");
+  assert.ok(vuelta.paradas.length >= 2, "con el 25 % la vuelta necesita un cargador al principio y otro a mitad");
+  assert.ok(vuelta.bateria.finalPct >= 25 - 1e-6);
+  // la ida cambia de parada con otra alternativa: la vuelta sale de donde acaba la ida
+  const alts = alternativasDeParada(obt, aj, obt.datosCarga, "ida", 0);
   assert.ok(alts.length >= 1);
-  const nuevo = cambiarParadaViaje(viaje, estado, "ida", 0, alts[0].id, datos);
-  assert.equal(nuevo.ida.paradas[0].id, alts[0].id);
-  assert.equal(nuevo.vuelta, estado.vuelta);
+  const nuevo = evaluarViaje(obt, fijarParada(aj, "ida", alts[0].id));
+  assert.equal(nuevo.trayectos[0].paradas[0].id, alts[0].id);
+  cerca(nuevo.trayectos[1].bateria.salidaPct, nuevo.trayectos[0].bateria.finalPct, 1e-9);
   // cambiar una parada de la vuelta no toca la ida
-  const alv = alternativasViaje(viaje, estado, "vuelta", 0, datos);
+  const alv = alternativasDeParada(obt, aj, obt.datosCarga, "vuelta", 0);
   if (alv.length) {
-    const nv = cambiarParadaViaje(viaje, estado, "vuelta", 0, alv[0].id, datos);
-    assert.equal(nv.ida, estado.ida);
-    assert.equal(nv.vuelta.paradas[0].id, alv[0].id);
+    const nv = evaluarViaje(obt, fijarParada(aj, "vuelta", alv[0].id));
+    assert.deepEqual(nv.trayectos[0], ida);
+    assert.equal(nv.trayectos[1].paradas[0].id, alv[0].id);
   }
   // un trayecto que ya llega no lleva paradas, y la vuelta sale con lo que le queda de la ida
-  const corto = viajeDe({ gasto: 40, soc0: 90, minimo: 0 });
-  const e2 = planificarViaje(corto, datos);
-  assert.equal(e2.ida.paradas.length, 0);
-  cerca(e2.vuelta.salidaPct, corto.trayectos[0].evaluacion.adverso.socFin, 1e-9);
+  const corto = evaluarViaje(sintetico({ km: kmPara(40), cargadores }), ajustesEv({}, { soc0: 90, minimo: 0 }));
+  assert.equal(corto.trayectos[0].paradas.length, 0);
+  cerca(corto.trayectos[1].bateria.salidaPct, corto.trayectos[0].bateria.finalPct, 1e-9);
 });
 
-test("el plan usa el escenario central (el tiempo previsto), no el adverso: el margen del 10 % hace de colchón", () => {
+const mitadDesvioPct = (desvioKm, escenario) => (((desvioKm / 2) * (escenario.kwh / escenario.km)) / BAT) * 100; // % de la media vuelta de desvío
+
+test("carga en el destino: la ida sube su llegada lo justo y la vuelta empieza con una carga en el destino, llega a ella con el margen y a casa con ≥ max(minimo, 10)", () => {
   const gasto = 100;
-  const cargadores = [cargador("medio", en(gasto, 50))];
-  // evaluación real: el central consume menos que el adverso («más frío y viento desfavorable»)
-  const viaje = viajeDe({ gasto: 92, soc0: 100, minimo: 0, central: true });
-  const [ida] = viaje.trayectos;
-  assert.ok(ida.evaluacion.central.kwh < ida.evaluacion.adverso.kwh, "el central gasta menos que el adverso");
-  assert.ok(ida.evaluacion.adverso.socFin < MARGEN_RUTA, "con el adverso se bajaría del 10 %: haría falta parar");
-  assert.ok(ida.evaluacion.central.socNodo.every((x) => x >= MARGEN_RUTA - 1e-9) && ida.evaluacion.central.socFin >= MARGEN_RUTA, "con el central se llega con ≥ 10 %");
-  const estado = planificarViaje(viaje, { cargadores, curva: CURVA, P });
-  assert.equal(estado.ida.paradas.length, 0, "se planifica con el central: sin paradas");
-  cerca(estado.ida.llegadaPct, ida.evaluacion.central.socFin, 1e-9);
-  // el mismo trayecto planificado con el adverso sí necesita parar (el comportamiento anterior, por compatibilidad: `adverso`)
-  const antes = planificar({ tramos: ida.tramos, adverso: ida.evaluacion.adverso, soc0: 100, cargadores, curva: CURVA, pago: "toyota_go", minimo: 0, P });
-  assert.equal(antes.paradas.length, 1);
-  assert.equal(planificar({ tramos: ida.tramos, escenario: ida.evaluacion.central, soc0: 100, cargadores, curva: CURVA, pago: "toyota_go", minimo: 0, P }).paradas.length, 0);
-  // con un trayecto más largo, el plan se verifica con las `e` del central y el soc0 de la ida es el del central
-  const largo = viajeDe({ gasto: 130, soc0: 90, minimo: 0, central: true });
-  const e2 = planificarViaje(largo, { cargadores: [30, 60, 90].map((p) => cargador(`c${p}`, en(130, p))), curva: CURVA, P });
-  assert.ok(!e2.ida.sinPlan && e2.ida.paradas.length >= 1);
-  verificar(e2.ida, { adverso: largo.trayectos[0].evaluacion.central, soc0: 90, minimo: 0 });
-  assert.equal(NOTA_PLAN, "Calculado con el tiempo previsto.");
-});
-
-test("9. la forma de pago cambia el plan de toda la ida y vuelta, y un pago desconocido es un error", () => {
-  const gasto = 100;
-  const cargadores = [cargador("g", en(gasto, 50)), cargador("t", en(gasto, 50), { precios: { tesla_app: 0.5 } })];
-  const viaje = viajeDe({ gasto, soc0: 70, minimo: 30 });
-  assert.equal(planificarViaje(viaje, { cargadores, curva: CURVA, P }, { pago: "toyota_go" }).ida.paradas[0].id, "g");
-  assert.equal(planificarViaje(viaje, { cargadores, curva: CURVA, P }, { pago: "tesla_app" }).ida.paradas[0].id, "t");
-  assert.throws(() => planificarViaje(viaje, { cargadores, curva: CURVA, P }, { pago: "efectivo" }), /Cómo pagas/);
-});
-
-test("9. sin plan para la ida no hay plan para la vuelta", () => {
-  const viaje = viajeDe({ gasto: 100, soc0: 70, minimo: 0 });
-  const sinCarg = planificarViaje(viaje, { cargadores: [], curva: CURVA, P });
-  assert.equal(sinCarg.ida.sinPlan, "sin_cargadores");
-  assert.equal(sinCarg.vuelta.sinPlan, "ida");
-  assert.equal(textosPlan(sinCarg.vuelta, { id: "vuelta" }).mensaje, MENSAJE_SIN_IDA);
-});
-
-// ------------------------------------------------------------------------------------------------ carga en el destino
-
-const mitadDesvioPct = (desvioKm, adverso) => (((desvioKm / 2) * (adverso.kwh / adverso.km)) / BAT) * 100; // % de la media vuelta de desvío
-
-test("carga en el destino: la ida acaba al 10 % y la vuelta empieza con una carga en el destino y llega a casa con ≥ max(minimo, 10)", () => {
-  const gasto = 100;
-  const cargadores = [cargador("c50", en(gasto, 50)), cargador("dest", en(gasto, 100), { off: 1, precios: { toyota_go: 0.55 } })];
-  const viaje = viajeDe({ gasto, soc0: 70, minimo: 0 });
-  const estado = planificarViaje(viaje, { cargadores, curva: CURVA, P });
-  cerca(estado.ida.llegadaPct, 10, 1e-6, "la ida acaba al 10 %");
-  assert.ok(!estado.ida.cargaDestino && !estado.ida.paradas.some((p) => p.enDestino), "la ida no lleva carga en destino");
-  const v = estado.vuelta;
-  assert.ok(!v.sinPlan);
-  assert.equal(v.cargaDestino, true);
-  assert.equal(v.paradas[0].enDestino, true);
-  assert.equal(v.paradas[0].cargador.id, "dest");
-  assert.ok(v.paradas[0].distanciaKm <= 10);
-  cerca(v.paradas[0].desvioKm, 2 * 1.3 * v.paradas[0].distanciaKm, 1e-12);
-  assert.ok(v.paradas[0].llegaPct < 10 && v.paradas[0].llegaPct > 9, "llega por debajo del 10 % por el desvío");
-  cerca(v.paradas[0].llegaPct, 10 - mitadDesvioPct(v.paradas[0].desvioKm, viaje.trayectos[1].evaluacion.adverso), 1e-6);
+  // el cargador del destino está a 6 km de la ruta: no es parada de ruta (radio de 3 km) pero sí carga en el destino (radio de 10 km)
+  const cargadores = [cargador("c50", en(gasto, 50)), cargador("dest", en(gasto, 100), { off: 6, precios: { toyota_go: 0.55 } })];
+  const obt = sintetico({ km: kmPara(gasto), cargadores });
+  const aj = ajustesEv({}, { soc0: 70, minimo: 0 });
+  const [ida, v] = evaluarViaje(obt, aj).trayectos;
+  assert.ok(ida.objetivoLlegadaPct > 10, "la ida llega por encima del 10 %: la vuelta ha de llegar al cargador del destino con el margen");
+  assert.ok(!ida.paradas.some((p) => p.enDestino), "la ida no lleva carga en destino");
+  assert.equal(v.estado, "con_paradas");
+  const d = v.paradas[0];
+  assert.equal(d.enDestino, true);
+  assert.equal(d.id, "destino:dest");
+  assert.equal(d.cargador.id, "dest");
+  assert.ok(d.distanciaKm <= 10);
+  cerca(d.desvioKm, 2 * 1.3 * d.distanciaKm, 1e-12);
+  assert.ok(d.llegaPct >= MARGEN_DEFECTO - 1e-9 && d.llegaPct < MARGEN_DEFECTO + 0.5, `llega a la carga en el destino con ${d.llegaPct} %: con el margen, no por debajo`);
   assert.ok(v.paradas.slice(1).every((p) => !p.enDestino));
-  verificar(v, { adverso: viaje.trayectos[1].evaluacion.adverso, soc0: estado.ida.llegadaPct, minimo: 0 });
-  assert.ok(v.llegadaPct >= 10 - 1e-9);
-  const t = textosPlan(v, { pago: "toyota_go", id: "vuelta", kmTotal: viaje.trayectos[1].km });
-  assert.match(sn(t.paradas[0].texto), /^Carga en el destino, antes de volver: Cargador dest \(Prueba\) · 350 kW · 4 cargadores · desvío 3 km · llegas a las \d\d:\d\d con 9 % · cargas hasta \d+ % · /);
-  assert.ok(!/km \d+ de/.test(sn(t.paradas[0].texto)), "la carga en destino no lleva «km N de M»");
-  assert.match(sn(t.paradas[1].texto), /^Cargador c50 \(Prueba\) · 350 kW · 4 cargadores · km \d+ de \d+ · llegas a las \d\d:\d\d con/);
+  assert.ok(v.bateria.finalPct >= 10 - 1e-9);
+  assert.match(sn(textoParada(d, v.km).texto), /^Carga en el destino, antes de volver: Cargador dest \(Prueba\) · 350 kW · 4 cargadores · desvío 16 km · llegas a las \d\d:\d\d con 1\d % · cargas hasta \d+ % · /);
+  assert.ok(!/km \d+ de/.test(sn(textoParada(d, v.km).texto)), "la carga en destino no lleva «km N de M»");
+  assert.match(sn(textoParada(v.paradas[1], v.km).texto), /^Cargador c50 \(Prueba\) · 350 kW · 4 cargadores · km \d+ de \d+ · llegas a las \d\d:\d\d con/);
   // con un mínimo del usuario se llega a casa con él
-  const m = planificarViaje(viajeDe({ gasto, soc0: 70, minimo: 15 }), { cargadores, curva: CURVA, P });
-  assert.ok(m.vuelta.paradas.length >= 1 && m.vuelta.llegadaPct >= 15 - 1e-9);
+  const m = evaluarViaje(obt, ajustesEv({}, { soc0: 70, minimo: 15 })).trayectos[1];
+  assert.ok(m.paradas.length >= 1 && m.bateria.finalPct >= 15 - 1e-9);
 });
 
 test("carga en el destino: si cargando en el destino hasta el 80 % se llega a casa con el mínimo, el plan tiene una sola parada", () => {
   const gasto = 60;
-  const cargadores = [cargador("dest", en(gasto, 100), { off: 0.5 }), cargador("medio", en(gasto, 50))];
-  const viaje = viajeDe({ gasto, soc0: 70, minimo: 0 });
-  const estado = planificarViaje(viaje, { cargadores, curva: CURVA, P });
-  assert.equal(estado.ida.paradas.length, 0);
-  assert.ok(estado.ida.llegadaPct <= 10 + 1e-6);
-  const v = estado.vuelta;
+  const cargadores = [cargador("dest", en(gasto, 100), { off: 6 }), cargador("medio", en(gasto, 50))];
+  const obt = sintetico({ km: kmPara(gasto), cargadores });
+  const [ida, v] = evaluarViaje(obt, ajustesEv({}, { soc0: 75, minimo: 0 })).trayectos;
+  assert.equal(ida.paradas.length, 0);
+  assert.equal(v.estado, "con_paradas");
   assert.equal(v.paradas.length, 1);
   assert.equal(v.paradas[0].enDestino, true);
   assert.ok(v.paradas[0].salePct <= 80 && v.topeUsado === 80);
-  cerca(v.llegadaPct, 10, 1e-6);
-  verificar(v, { adverso: viaje.trayectos[1].evaluacion.adverso, soc0: estado.ida.llegadaPct, minimo: 0 });
+  cerca(v.bateria.finalPct, 10, 1e-6);
 });
 
-test("carga en el destino: la excepción llega con ≥ 0 %, recortado: con menos de 0 % no vale", () => {
+test("carga en el destino: se llega a ella con el margen (≥ 10 %), como a cualquier otro punto; con menos no vale", () => {
   const gasto = 60;
   const tramos = ruta(kmPara(gasto), { hacia: -1 });
   const origen = { lat: 40 + kmPara(gasto) / KM_GRADO, lon: -3 };
   const dest = cargador("d", kmPara(gasto), { off: 3 });
-  const base = (soc0) => ({ tramos, adverso: evaluarAdverso(tramos, soc0), soc0, cargadores: [dest], curva: CURVA, pago: "toyota_go", minimo: 0, P, cargaDestino: origen });
-  const medio = mitadDesvioPct(2 * 1.3 * distanciaKm(dest.lat, dest.lon, origen.lat, origen.lon), base(50).adverso);
+  const base = (soc0) => ({ tramos, escenario: simPrevisto(tramos, soc0), soc0, cargadores: [dest], curva: CURVA, pago: "toyota_go", minimo: 0, P, cargaDestino: origen });
+  const medio = mitadDesvioPct(2 * 1.3 * distanciaKm(dest.lat, dest.lon, origen.lat, origen.lon), base(50).escenario);
   assert.ok(medio > 0.5, `media vuelta de desvío = ${medio} %`);
-  const bien = planificar(base(medio + 0.4));
+  const bien = planificar(base(MARGEN_DEFECTO + medio + 0.4));
   assert.equal(bien.paradas[0].enDestino, true);
-  cerca(bien.paradas[0].llegaPct, 0.4, 1e-6);
-  verificar(bien, base(medio + 0.4));
-  const mal = planificar(base(medio - 0.1));
-  assert.ok(mal.sinPlan && !mal.cargaDestino && mal.paradas.length === 0, "con menos de 0 % al llegar no hay carga en el destino");
+  cerca(bien.paradas[0].llegaPct, MARGEN_DEFECTO + 0.4, 1e-6);
+  verificar(bien, base(MARGEN_DEFECTO + medio + 0.4));
+  const mal = planificar(base(MARGEN_DEFECTO + medio - 0.1));
+  assert.ok(mal.sinPlan && !mal.cargaDestino && mal.paradas.length === 0, "con menos del margen al llegar no hay carga en el destino");
 });
 
-test("carga en el destino: sin cargador a ≤ 10 km del destino (o sin precio para el pago) sale el mensaje de «no se puede» más la frase del destino", () => {
+test("carga en el destino: sin cargador a ≤ 10 km del destino (o sin precio para el pago), el plan de la vuelta dice «imposible» y «sinCargaDestino»", () => {
   const gasto = 100;
   const cargadores = [cargador("c50", en(gasto, 50)), cargador("lejos", en(gasto, 100), { off: 10.5 }), cargador("otro-pago", en(gasto, 100), { precios: { tesla_app: 0.5 } })];
-  const viaje = viajeDe({ gasto, soc0: 70, minimo: 0 });
-  const v = planificarViaje(viaje, { cargadores, curva: CURVA, P }).vuelta;
+  const v = planificar(casoVuelta({ gasto, soc0: 15, cargadores }));
   assert.equal(v.sinPlan, "imposible");
   assert.equal(v.sinCargaDestino, true);
-  assert.equal(textosPlan(v, { pago: "toyota_go", id: "vuelta" }).mensaje, "Con los cargadores rápidos conocidos no se puede hacer este trayecto. No hay cargadores rápidos a menos de 10 km del destino.");
-  // un «no se puede» de la ida no habla del destino
-  assert.equal(textosPlan(planificar(caso({ gasto, soc0: 70, cargadores: [cargador("tarde", en(gasto, 95))] })), { id: "ida" }).mensaje, MENSAJE_SIN_PLAN);
+  // un «imposible» de la ida no habla del destino
+  assert.equal(planificar(caso({ gasto, soc0: 70, cargadores: [cargador("tarde", en(gasto, 95))] })).sinCargaDestino, undefined);
 });
 
 test("carga en el destino: si la vuelta ya tiene plan con las reglas normales NO se fuerza la carga en el destino", () => {
   const gasto = 100;
   const cargadores = [10, 48, 50, 55, 90].map((p) => cargador(`c${p}`, en(gasto, p))).concat([cargador("dest", en(gasto, 100), { off: 2 })]);
-  const viaje = viajeDe({ gasto, soc0: 70, minimo: 25 });
-  const estado = planificarViaje(viaje, { cargadores, curva: CURVA, P });
-  assert.ok(!estado.vuelta.sinPlan);
-  assert.ok(!estado.vuelta.cargaDestino);
-  assert.ok(estado.vuelta.paradas.every((p) => !p.enDestino));
+  const v = planificar(casoVuelta({ gasto, soc0: 25, minimo: 25, cargadores }));
+  assert.ok(!v.sinPlan);
+  assert.ok(!v.cargaDestino);
+  assert.ok(v.paradas.every((p) => !p.enDestino));
   // un trayecto que ya llega no lleva ninguna
-  const corto = planificarViaje(viajeDe({ gasto: 40, soc0: 90, minimo: 0 }), { cargadores, curva: CURVA, P });
-  assert.equal(corto.vuelta.paradas.length, 0);
+  assert.equal(planificar(casoVuelta({ gasto: 40, soc0: 90, cargadores })).paradas.length, 0);
   // la ida nunca tiene carga en el destino aunque no llegue
   assert.ok(!planificar(caso({ gasto: 100, soc0: 70, cargadores: [cargador("tarde", en(100, 95))] })).cargaDestino);
 });
 
 test("carga en el destino: «Cambiar» ofrece los otros cargadores de destino y recalcula; no se mezcla con las paradas de ruta", () => {
   const gasto = 100;
-  const cargadores = [cargador("c50", en(gasto, 50)), cargador("dA", en(gasto, 100), { off: 1, potencia: 350 }), cargador("dB", en(gasto, 100), { off: 2.5, potencia: 100 }), cargador("c75", en(gasto, 75))];
-  const viaje = viajeDe({ gasto, soc0: 70, minimo: 0 });
-  const datos = { cargadores, curva: CURVA, P };
-  const estado = planificarViaje(viaje, datos);
-  assert.equal(estado.vuelta.paradas[0].id, "destino:dA");
-  const alts = alternativasViaje(viaje, estado, "vuelta", 0, datos);
+  const cargadores = [cargador("c50", en(gasto, 50)), cargador("dA", en(gasto, 100), { off: 6, potencia: 350 }), cargador("dB", en(gasto, 100), { off: 8, potencia: 100 }), cargador("c75", en(gasto, 75))];
+  const args = casoVuelta({ gasto, soc0: 14, cargadores });
+  const plan = planificar(args);
+  assert.equal(plan.paradas[0].id, "destino:dA");
+  const alts = alternativas(plan, 0, args);
   assert.deepEqual(alts.map((a) => a.id), ["destino:dB"]);
   assert.ok(alts.every((a) => a.enDestino));
   assert.match(sn(textoAlternativa(alts[0])), /^Cargador dB \(Prueba\) · 100 kW · 4 cargadores · en el destino · desvío \d+ km · 0,60 €\/kWh$/);
-  const nuevo = cambiarParadaViaje(viaje, estado, "vuelta", 0, "destino:dB", datos);
-  assert.equal(nuevo.vuelta.paradas[0].id, "destino:dB");
-  assert.equal(nuevo.vuelta.cargaDestino, true);
-  verificar(nuevo.vuelta, { adverso: viaje.trayectos[1].evaluacion.adverso, soc0: estado.ida.llegadaPct, minimo: 0 });
-  assert.equal(nuevo.ida, estado.ida);
+  const nuevo = cambiarParada(plan, 0, "destino:dB", args);
+  assert.equal(nuevo.paradas[0].id, "destino:dB");
+  assert.equal(nuevo.cargaDestino, true);
+  verificar(nuevo, args);
   // otra parada de la vuelta: sus alternativas son de ruta, nunca de destino
-  const alts1 = alternativasViaje(viaje, estado, "vuelta", 1, datos);
-  assert.ok(alts1.every((a) => !a.enDestino));
+  assert.ok(alternativas(plan, 1, args).every((a) => !a.enDestino));
   // un cargador de ruta no puede ocupar el sitio de la carga en destino
-  assert.equal(cambiarParadaViaje(viaje, estado, "vuelta", 0, "c75", datos), null);
+  assert.equal(cambiarParada(plan, 0, "c75", args), null);
 });
 
 // ------------------------------------------------------------------------------------------------ 10. datos
@@ -693,12 +655,12 @@ test("11. el % reconstruido con la energía por tramo coincide con simular sin p
   assert.ok(r.socNodo.some((s, i) => i > 0 && Math.abs(s - 100) < 1e-9), "la batería llega al 100 % en la bajada");
 });
 
-test("un trayecto sin paradas da el mismo resultado que el veredicto: llega por donde llega el escenario adverso", () => {
+test("un trayecto sin paradas da el mismo resultado que la simulación: llega por donde llega el escenario", () => {
   const a = caso({ gasto: 60, soc0: 95, cargadores: [] });
   assert.equal(planificar(a).paradas.length, 0);
   const b = caso({ gasto: 100, soc0: 95, cargadores: [], minimo: 0 });
   assert.equal(planificar(b).sinPlan, "sin_cargadores");
-  cerca(planificar(a).llegadaPct, a.adverso.socFin, 1e-9);
+  cerca(planificar(a).llegadaPct, a.escenario.socFin, 1e-9);
 });
 
 // ------------------------------------------------------------------------------------------------ datos reales de ruta
@@ -706,9 +668,9 @@ test("un trayecto sin paradas da el mismo resultado que el veredicto: llega por 
 test("ruta real Bilbao-Burgos con los cargadores reales: plan válido con cada forma de pago y solo con cargadores que valen", () => {
   const caso0 = leer("tests/casos/ruta_bilbao_burgos.json");
   const tramos = caso0.tramos;
-  const ev = evaluarTrayecto({ tramos, P, velocidad: { relativa: 100 }, meteo: meteoFija({ T: 5, v: 0, d: 0, p: 0 }), salidaMs: SAL, soc0: 45, masaKg: masa(P), minimo: 20 });
-  const a = { tramos, adverso: ev.adverso, soc0: 45, cargadores: CARGADORES, curva: CURVA, pago: "toyota_go", minimo: 20, P };
-  assert.equal(ev.veredicto, "necesaria");
+  const ev = simularEscenarios({ tramos, P, velocidad: { relativa: 100 }, meteo: meteoFija({ T: 5, v: 0, d: 0, p: 0 }), salidaMs: SAL, soc0: 45, masaKg: masa(P) }).previsto;
+  const a = { tramos, escenario: ev, soc0: 45, cargadores: CARGADORES, curva: CURVA, pago: "toyota_go", minimo: 20, P };
+  assert.ok(!llega(ev, 20), "sin parar no llega con un 20 % de mínimo");
   for (const pago of PAGOS) {
     const plan = planificar({ ...a, pago });
     if (plan.sinPlan) { assert.ok(["sin_cargadores", "pago", "imposible"].includes(plan.sinPlan)); continue; }
@@ -724,7 +686,7 @@ test("ruta real Bilbao-Burgos con los cargadores reales: plan válido con cada f
   }
   const plan = planificar(a);
   assert.equal(plan.paradas.length, 1, "con el 45 % no se llega de Bilbao a Burgos con un 20 % de margen: una parada");
-  assert.ok(plan.paradas.every((p) => p.km > 0 && p.km < ev.adverso.km));
+  assert.ok(plan.paradas.every((p) => p.km > 0 && p.km < ev.km));
   assert.equal(planificar({ ...a, soc0: 35 }).sinPlan, "imposible", "con el 35 % no se llega ni al primer cargador con un 10 %");
 });
 
@@ -745,7 +707,6 @@ test("textos de una parada y de los totales, como en el encargo", () => {
   const alfoz = { ...p, cargador: { nombre: "Villagonzalo, El Alfoz", operador: "Zunder", potenciaKw: 360, tomasCc: 14 } };
   assert.equal(sn(textoParada(alfoz, 405).texto), "Villagonzalo, El Alfoz (Zunder) · 360 kW · 14 cargadores · km 152 de 405 · llegas con 12 % · cargas hasta 64 % · 37 kWh · 19 min · 28,50 €");
   assert.equal(sn(textoAlternativa({ cargador: { nombre: "Pardilla", operador: "Moeve", potenciaKw: 150, tomasCc: 1 }, km: 253, desvioKm: 0, precio: 0.67 })), "Pardilla (Moeve) · 150 kW · 1 cargador · km 253 · sin desvío · 0,67 €/kWh");
-  assert.equal(NOTA_PLAN, "Calculado con el tiempo previsto.");
   assert.equal(sn(textoAlternativa({ cargador: { nombre: "Burgos, Arlanzón", operador: "Iberdrola | bp pulse" }, km: 150.2, desvioKm: 2.4, precio: 0.61 })), "Burgos, Arlanzón (Iberdrola / bp pulse) · km 150 · desvío 2 km · 0,61 €/kWh");
   assert.match(sn(textoAlternativa({ cargador: { nombre: "X", operador: "Y" }, km: 5, desvioKm: 0.1, precio: 0.6 })), /sin desvío · 0,60 €\/kWh$/);
   assert.equal(nombrePago("tesla_app"), "App de Tesla");
@@ -755,33 +716,17 @@ test("textos de una parada y de los totales, como en el encargo", () => {
 test("«cargas hasta» nunca pasa de 80 % cuando el tope es 80, ni «llegas con» redondea hacia arriba", () => {
   const a = caso({ gasto: 100, soc0: 70, cargadores: [cargador("m", en(100, 50))], minimo: 25 });
   const plan = planificar(a);
-  const t = sn(textosPlan(plan, { pago: "toyota_go", kmTotal: a.adverso.km }).paradas[0].texto);
+  const t = sn(textoParada(plan.paradas[0], a.escenario.km, { salidaMs: SAL }).texto);
   assert.match(t, /cargas hasta (\d+) %/);
   assert.ok(Number(/cargas hasta (\d+) %/.exec(t)[1]) <= 80);
   const llega = Number(/llegas a las \d\d:\d\d con (\d+) %/.exec(t)[1]);
-  assert.ok(llega <= plan.paradas[0].llegaPct + 1e-9 && llega >= MARGEN_RUTA);
+  assert.ok(llega <= plan.paradas[0].llegaPct + 1e-9 && llega >= MARGEN_DEFECTO);
 });
 
-test("«Cómo pagas» se guarda con el formulario; lo guardado sin él se sigue leyendo y uno desconocido se descarta", () => {
-  const campos = ["bateria", "modo", "pago"];
-  const g = guardadoDeFormulario({ origen: null, destino: null, idaYVuelta: true, valores: { bateria: "95", modo: "normal", pago: "tesla_app" } });
-  assert.equal(g.valores.pago, "tesla_app");
-  assert.equal(leerGuardado(g, { campos, minFecha: "2020-01-01" }).valores.pago, "tesla_app");
-  const viejo = { v: 1, origen: null, destino: null, por: [], idaYVuelta: true, valores: { bateria: "90", modo: "normal" } };
-  const r = leerGuardado(viejo, { campos, minFecha: "2020-01-01" });
-  assert.equal(r.valores.bateria, "90");
-  assert.equal(r.valores.pago, undefined);
-  const raro = leerGuardado({ ...viejo, valores: { ...viejo.valores, pago: "efectivo" } }, { campos, minFecha: "2020-01-01" });
-  assert.equal(raro.valores.pago, undefined);
-});
-
-test("línea de órdenes: --planificar no lleva valor y --pago solo vale con él, con una de las cinco formas", () => {
-  assert.equal(leerArgumentos(["--planificar", "--pago", "tesla_app"]).planificar, true);
-  assert.equal(pagoDeArgumentos(leerArgumentos(["--planificar"])), "toyota_go");
-  assert.equal(pagoDeArgumentos(leerArgumentos(["--planificar", "--pago", "tesla_app"])), "tesla_app");
-  for (const p of PAGOS) assert.equal(pagoDeArgumentos(leerArgumentos(["--planificar", "--pago", p])), p);
-  assert.throws(() => pagoDeArgumentos(leerArgumentos(["--planificar", "--pago", "efectivo"])), /--pago/);
-  assert.throws(() => pagoDeArgumentos(leerArgumentos(["--pago", "tesla_app"])), /solo vale con --planificar/);
+test("línea de órdenes: --planificar no lleva valor (se acepta sin efecto) y --pago ya no existe: el mensaje manda a --redes y --tarjetas", () => {
+  assert.equal(leerArgumentos(["--planificar"]).planificar, true);
+  assert.throws(() => leerArgumentos(["--planificar", "--pago", "tesla_app"]), /--pago ya no existe.*--redes.*--tarjetas/);
+  assert.throws(() => leerArgumentos(["--pago", "efectivo"]), /--pago ya no existe/);
   // --planificar no se come el siguiente argumento
   assert.equal(leerArgumentos(["--planificar", "--soc", "80"]).soc, "80");
 });
@@ -789,21 +734,20 @@ test("línea de órdenes: --planificar no lleva valor y --pago solo vale con él
 test("carga en el destino: un cargador a ~6 km del destino entra como carga en destino (radio de 10 km) pero no como parada de ruta (radio de 3 km)", () => {
   const gasto = 100;
   const cargadores = [cargador("c50", en(gasto, 50)), cargador("lejano", en(gasto, 100), { off: 6, precios: { toyota_go: 0.5 } })];
-  const viaje = viajeDe({ gasto, soc0: 70, minimo: 0 });
-  assert.equal(cercanos(viaje.trayectos[1].tramos, [cargadores[1]]).length, 0, "a 6 km no es candidato en ruta");
-  const v = planificarViaje(viaje, { cargadores, curva: CURVA, P }).vuelta;
+  const args = casoVuelta({ gasto, soc0: 13, cargadores });
+  assert.equal(cercanos(args.tramos, [cargadores[1]]).length, 0, "a 6 km no es candidato en ruta");
+  const v = planificar(args);
   assert.ok(!v.sinPlan);
   assert.equal(v.paradas[0].enDestino, true);
   assert.equal(v.paradas[0].cargador.id, "lejano");
   assert.ok(v.paradas[0].distanciaKm > 5.5 && v.paradas[0].distanciaKm < 6.5);
   cerca(v.paradas[0].desvioKm, 2 * 1.3 * v.paradas[0].distanciaKm, 1e-12);
-  verificar(v, { adverso: viaje.trayectos[1].evaluacion.adverso, soc0: 10, minimo: 0 });
-  assert.match(sn(textosPlan(v, { id: "vuelta" }).paradas[0].texto), /^Carga en el destino, antes de volver: Cargador lejano \(Prueba\) · 350 kW · 4 cargadores · desvío 16 km · llegas a las \d\d:\d\d con \d /);
+  verificar(v, args);
+  assert.match(sn(textoParada(v.paradas[0], args.escenario.km).texto), /^Carga en el destino, antes de volver: Cargador lejano \(Prueba\) · 350 kW · 4 cargadores · desvío 16 km · llegas a las \d\d:\d\d con \d+ % · /);
   // a 10,5 km ya no entra
-  assert.equal(planificarViaje(viaje, { cargadores: [cargadores[0], cargador("fuera", en(gasto, 100), { off: 10.5 })], curva: CURVA, P }).vuelta.sinCargaDestino, true);
+  assert.equal(planificar(casoVuelta({ gasto, soc0: 13, cargadores: [cargadores[0], cargador("fuera", en(gasto, 100), { off: 10.5 })] })).sinCargaDestino, true);
   assert.equal(sn(textoParada({ cargador: { nombre: "X", operador: "Y" }, enDestino: true, desvioKm: 13.4, llegaPct: 9.2, salePct: 62, kwhBateria: 30, minutosCarga: 20, euros: 20 }, 400).detalle).split(" · ")[0], "desvío 13 km");
 });
-
 test("favoritos: «Pasando por» va al primer campo libre; sin hueco no hay dónde; el nombre vacío es el del sitio", () => {
   const l = { nombre: "A", lat: 1, lon: 2 };
   assert.equal(indiceHuecoPor([]), 0);
@@ -842,54 +786,33 @@ test("potencia mínima: escalones 50, 100, 150, 200 y 300 kW; 50 por defecto y c
   assert.ok(potenciaValida({ potenciaKw: 100 }, 100) && !potenciaValida({ potenciaKw: 99 }, 100) && !potenciaValida({ potenciaKw: 49 }));
 });
 
-test("potencia mínima: sin cargadores que lleguen a ella, el motivo es «potencia» y el mensaje dice que se baje", () => {
+test("potencia mínima: sin cargadores que lleguen a ella, el motivo es «potencia»", () => {
   const gasto = 100;
   const args = caso({ gasto, soc0: 70, cargadores: [cargador("lento", en(gasto, 50), { potencia: 100 })] });
   assert.equal(planificar(args).paradas[0].id, "lento", "con 50 kW por defecto, el de 100 kW vale");
   assert.equal(planificar({ ...args, potenciaMin: 100 }).paradas[0].id, "lento", "con 100 kW también");
   const p = planificar({ ...args, potenciaMin: 150 });
   assert.equal(p.sinPlan, "potencia");
-  assert.equal(sn(textosPlan(p, { pago: "toyota_go", potenciaMin: 150 }).mensaje), "No hay cargadores de al menos 150 kW en esta ruta. Prueba con una potencia mínima del cargador más baja.");
   // sin ningún cargador en la ruta, el motivo sigue siendo «sin cargadores», aunque la potencia mínima esté subida
   assert.equal(planificar({ ...args, cargadores: [], potenciaMin: 150 }).sinPlan, "sin_cargadores");
-  // «imposible» con la potencia mínima subida lleva la pista; con 50 kW, no
-  assert.equal(textosPlan({ sinPlan: "imposible" }, { potenciaMin: 50 }).mensaje, MENSAJE_SIN_PLAN);
-  assert.ok(textosPlan({ sinPlan: "pago" }, { pago: "tesla_app", potenciaMin: 150 }).mensaje.endsWith("Prueba con una potencia mínima del cargador más baja."));
-  assert.ok(!textosPlan({ sinPlan: "pago" }, { pago: "tesla_app" }).mensaje.includes("potencia mínima"));
-  assert.ok(textosPlan({ sinPlan: "imposible" }, { potenciaMin: 200 }).mensaje.endsWith("Prueba con una potencia mínima del cargador más baja."));
 });
 
 test("potencia mínima: el plan, las alternativas y el cambio de parada solo usan cargadores que llegan a ella", () => {
   const gasto = 100;
   const cargadores = [cargador("c100", en(gasto, 48), { potencia: 100 }), cargador("c350", en(gasto, 50)), cargador("c120", en(gasto, 52), { potencia: 120 })];
-  const viaje = viajeDe({ gasto, soc0: 70, minimo: 0 });
-  const datos = { cargadores, curva: CURVA, P };
-  const base = planificarViaje(viaje, datos);
-  assert.equal(base.potenciaMin, 50, "50 kW si no se elige otra cosa");
-  const e = planificarViaje(viaje, datos, { potenciaMin: 150 });
-  assert.equal(e.potenciaMin, 150);
-  assert.deepEqual(e.ida.paradas.map((p) => p.id), ["c350"]);
-  assert.deepEqual(alternativasViaje(viaje, e, "ida", 0, datos).map((a) => a.id), [], "ni el de 100 ni el de 120 kW salen como alternativa");
-  assert.equal(cambiarParadaViaje(viaje, e, "ida", 0, "c100", datos), null, "no se puede cambiar a uno de menos potencia");
-  assert.ok(alternativasViaje(viaje, base, "ida", 0, datos).length >= 1, "con 50 kW sí hay alternativas");
-  assert.throws(() => planificarViaje(viaje, datos, { potenciaMin: 120 }), /Potencia mínima del cargador/);
-  // la ida (no solo la vuelta y los cambios) respeta la potencia mínima: con solo cargadores de 100 y 120 kW y 150 pedidos, no hay plan
-  const lentos = { cargadores: cargadores.filter((c) => c.potenciaKw < 150), curva: CURVA, P };
-  assert.ok(!planificarViaje(viaje, lentos).ida.sinPlan, "con 50 kW, la ida tiene plan");
-  const sinRapidos = planificarViaje(viaje, lentos, { potenciaMin: 150 });
-  assert.equal(sinRapidos.ida.sinPlan, "potencia");
-  assert.equal(sinRapidos.vuelta.sinPlan, "ida");
+  const base = caso({ gasto, soc0: 70, cargadores });
+  const plan = planificar(base);
+  assert.ok(alternativas(plan, 0, base).length >= 1, "con 50 kW sí hay alternativas");
+  const args = { ...base, potenciaMin: 150 };
+  const e = planificar(args);
+  assert.deepEqual(e.paradas.map((p) => p.id), ["c350"]);
+  assert.deepEqual(alternativas(e, 0, args).map((a) => a.id), [], "ni el de 100 ni el de 120 kW salen como alternativa");
+  assert.equal(cambiarParada(e, 0, "c100", args), null, "no se puede cambiar a uno de menos potencia");
+  // la ida respeta la potencia mínima: con solo cargadores de 100 y 120 kW y 150 pedidos, no hay plan
+  const lentos = { ...base, cargadores: cargadores.filter((c) => c.potenciaKw < 150) };
+  assert.ok(!planificar(lentos).sinPlan, "con 50 kW, la ida tiene plan");
+  assert.equal(planificar({ ...lentos, potenciaMin: 150 }).sinPlan, "potencia");
 });
-
-test("«Potencia mínima del cargador» se guarda con el formulario; un valor que no es un escalón se descarta", () => {
-  const campos = ["bateria", "potencia-min"];
-  const g = guardadoDeFormulario({ origen: null, destino: null, idaYVuelta: true, valores: { bateria: "95", "potencia-min": "150" } });
-  assert.equal(leerGuardado(g, { campos, minFecha: "2020-01-01" }).valores["potencia-min"], "150");
-  for (const malo of ["120", "abc", "", "30"]) {
-    assert.equal(leerGuardado({ ...g, valores: { ...g.valores, "potencia-min": malo } }, { campos, minFecha: "2020-01-01" }).valores["potencia-min"], undefined, malo);
-  }
-});
-
 // ------------------------------------------------------------------------------------------------ cargadores en el sitio (usuario, 11-dic)
 
 const conTomas = (c, n) => ({ ...c, tomasCc: n });
@@ -931,23 +854,16 @@ test("cargadores en el sitio: el plan por defecto deja fuera los sitios con un s
   assert.equal(planificar({ ...solo, tomasMin: 1 }).paradas[0].id, "sin-dato");
 });
 
-test("cargadores en el sitio: sin sitios que lleguen a él, el motivo es «tomas» y el mensaje dice que se pida menos", () => {
+test("cargadores en el sitio: sin sitios que lleguen a él, el motivo es «tomas»", () => {
   const gasto = 100;
   const args = caso({ gasto, soc0: 70, cargadores: [conTomas(cargador("uno", en(gasto, 50)), 1)] });
   const p = planificar(args);
   assert.equal(p.sinPlan, "tomas");
-  assert.equal(sn(textosPlan(p, { pago: "toyota_go", tomasMin: 2 }).mensaje), "No hay sitios con al menos 2 cargadores en esta ruta. Prueba con menos.");
-  assert.equal(sn(textosPlan(planificar({ ...args, tomasMin: 8 }), { pago: "toyota_go", tomasMin: 8 }).mensaje), "No hay sitios con al menos 8 cargadores en esta ruta. Prueba con menos.");
+  assert.equal(planificar({ ...args, tomasMin: 8 }).sinPlan, "tomas");
   assert.equal(planificar({ ...args, tomasMin: 1 }).paradas[0].id, "uno", "con 1 hay plan");
   // sin ningún cargador en la ruta, el motivo sigue siendo «sin cargadores», aunque se pidan muchas tomas
   assert.equal(planificar({ ...args, cargadores: [], tomasMin: 8 }).sinPlan, "sin_cargadores");
   assert.equal(planificar({ ...args, cargadores: [], tomasMin: 8, potenciaMin: 150 }).sinPlan, "sin_cargadores");
-  // «imposible» y «pago» llevan la pista solo cuando se piden 2 o más; sin pedirlas (llamada de antes), el mensaje es el de siempre
-  assert.equal(textosPlan({ sinPlan: "imposible" }, {}).mensaje, MENSAJE_SIN_PLAN);
-  assert.equal(textosPlan({ sinPlan: "imposible" }, { tomasMin: 1 }).mensaje, MENSAJE_SIN_PLAN);
-  assert.ok(textosPlan({ sinPlan: "imposible" }, { tomasMin: 2 }).mensaje.endsWith("Prueba con menos cargadores en el sitio."));
-  assert.ok(textosPlan({ sinPlan: "pago" }, { pago: "tesla_app", tomasMin: 4 }).mensaje.endsWith("Prueba con menos cargadores en el sitio."));
-  assert.ok(!textosPlan({ sinPlan: "pago" }, { pago: "tesla_app", tomasMin: 1 }).mensaje.includes("cargadores en el sitio"));
 });
 
 test("cargadores en el sitio y potencia mínima: el motivo es el filtro cuya relajación sola da sitios; si solo aflojando los dos, un mensaje para los dos", () => {
@@ -962,8 +878,6 @@ test("cargadores en el sitio y potencia mínima: el motivo es el filtro cuya rel
   // uno cumple la potencia con una toma y otro tiene tomas con poca potencia: solo aflojando los dos hay sitios
   const ambos2 = planificar({ ...lista(conTomas(cargador("lento-uno", en(gasto, 50), { potencia: 60 }), 1)), potenciaMin: 150, tomasMin: 4 });
   assert.equal(ambos2.sinPlan, "potencia_tomas");
-  assert.equal(sn(textosPlan(ambos2, { pago: "toyota_go", potenciaMin: 150, tomasMin: 4 }).mensaje),
-    "No hay sitios con al menos 4 cargadores y de al menos 150 kW en esta ruta. Prueba con menos cargadores en el sitio o con una potencia mínima más baja.");
   // si cualquiera de los dos por sí solo bastaría («rapido» con 1 toma si se aflojan las tomas; «muchos» con 100 kW si se afloja la potencia), manda la potencia (el motivo de siempre)
   const cualquiera = planificar({ ...lista(conTomas(cargador("muchos", en(gasto, 50), { potencia: 100 }), 8), conTomas(cargador("rapido", en(gasto, 52), { potencia: 350 }), 1)), potenciaMin: 150, tomasMin: 4 });
   assert.equal(cualquiera.sinPlan, "potencia");
@@ -974,64 +888,39 @@ test("cargadores en el sitio y potencia mínima: el motivo es el filtro cuya rel
 test("cargadores en el sitio: el plan, las alternativas y el cambio de parada solo usan sitios con las tomas pedidas", () => {
   const gasto = 100;
   const cargadores = [conTomas(cargador("c1", en(gasto, 48)), 1), conTomas(cargador("c2", en(gasto, 50)), 2), conTomas(cargador("c8", en(gasto, 52)), 8)];
-  const viaje = viajeDe({ gasto, soc0: 70, minimo: 0 });
-  const datos = { cargadores, curva: CURVA, P };
-  const base = planificarViaje(viaje, datos);
-  assert.equal(base.tomasMin, 2, "2 si no se elige otra cosa");
-  assert.equal(base.potenciaMin, 50);
-  const e = planificarViaje(viaje, datos, { tomasMin: 8 });
-  assert.equal(e.tomasMin, 8);
-  assert.deepEqual(e.ida.paradas.map((p) => p.id), ["c8"]);
-  assert.deepEqual(alternativasViaje(viaje, e, "ida", 0, datos).map((a) => a.id), [], "ni el de 1 ni el de 2 salen como alternativa");
-  assert.equal(cambiarParadaViaje(viaje, e, "ida", 0, "c2", datos), null, "no se puede cambiar a un sitio con menos tomas");
-  assert.deepEqual(alternativasViaje(viaje, base, "ida", 0, datos).map((a) => a.id).filter((id) => id === "c1"), [], "con 2 por defecto el de 1 toma no sale");
-  assert.ok(alternativasViaje(viaje, base, "ida", 0, datos).map((a) => a.id).length >= 1);
-  const todos = planificarViaje(viaje, datos, { tomasMin: 1 });
-  assert.ok(alternativasViaje(viaje, todos, "ida", 0, datos).length >= 2, "con 1 sí salen los de una toma");
-  assert.throws(() => planificarViaje(viaje, datos, { tomasMin: 3 }), /Cargadores en el sitio/);
-  assert.throws(() => planificarViaje(viaje, datos, { tomasMin: "2" }), /Cargadores en el sitio/);
-  // la ida (no solo la vuelta y los cambios) lo respeta: con solo sitios de 1 y 2 tomas y 8 pedidas, no hay plan
-  const pocos = { cargadores: cargadores.filter((c) => c.tomasCc < 8), curva: CURVA, P };
-  assert.ok(!planificarViaje(viaje, pocos).ida.sinPlan, "con 2 por defecto, la ida tiene plan");
-  const sin = planificarViaje(viaje, pocos, { tomasMin: 8 });
-  assert.equal(sin.ida.sinPlan, "tomas");
-  assert.equal(sin.vuelta.sinPlan, "ida");
+  const base = caso({ gasto, soc0: 70, cargadores });
+  const plan = planificar(base);
+  const args = { ...base, tomasMin: 8 };
+  const e = planificar(args);
+  assert.deepEqual(e.paradas.map((p) => p.id), ["c8"]);
+  assert.deepEqual(alternativas(e, 0, args).map((a) => a.id), [], "ni el de 1 ni el de 2 salen como alternativa");
+  assert.equal(cambiarParada(e, 0, "c2", args), null, "no se puede cambiar a un sitio con menos tomas");
+  assert.deepEqual(alternativas(plan, 0, base).map((a) => a.id).filter((id) => id === "c1"), [], "con 2 por defecto el de 1 toma no sale");
+  assert.ok(alternativas(plan, 0, base).map((a) => a.id).length >= 1);
+  const todos = { ...base, tomasMin: 1 };
+  assert.ok(alternativas(planificar(todos), 0, todos).length >= 2, "con 1 sí salen los de una toma");
+  // la ida lo respeta: con solo sitios de 1 y 2 tomas y 8 pedidas, no hay plan
+  const pocos = { ...base, cargadores: cargadores.filter((c) => c.tomasCc < 8) };
+  assert.ok(!planificar(pocos).sinPlan, "con 2 por defecto, la ida tiene plan");
+  assert.equal(planificar({ ...pocos, tomasMin: 8 }).sinPlan, "tomas");
 });
-
 test("cargadores en el sitio: la carga en el destino también lo respeta", () => {
   const gasto = 100;
-  const dA = conTomas(cargador("dA", en(gasto, 100), { off: 1, potencia: 350 }), 1);
-  const dB = conTomas(cargador("dB", en(gasto, 100), { off: 2.5, potencia: 100 }), 4);
+  const dA = conTomas(cargador("dA", en(gasto, 100), { off: 6, potencia: 350 }), 1);
+  const dB = conTomas(cargador("dB", en(gasto, 100), { off: 8, potencia: 100 }), 4);
   const cargadores = [conTomas(cargador("c50", en(gasto, 50)), 4), dA, dB, conTomas(cargador("c75", en(gasto, 75)), 4)];
-  const viaje = viajeDe({ gasto, soc0: 70, minimo: 0 });
-  const datos = { cargadores, curva: CURVA, P };
-  assert.equal(planificarViaje(viaje, datos, { tomasMin: 1 }).vuelta.paradas[0].id, "destino:dA", "sin filtro, el mejor cargador de destino es el de una toma");
-  const e = planificarViaje(viaje, datos);
-  assert.equal(e.vuelta.paradas[0].id, "destino:dB", "por defecto, el de una toma no vale ni para la carga en el destino");
-  assert.deepEqual(alternativasViaje(viaje, e, "vuelta", 0, datos).map((a) => a.id), [], "ni sale como alternativa");
-  assert.equal(cambiarParadaViaje(viaje, e, "vuelta", 0, "destino:dA", datos), null);
+  const args = casoVuelta({ gasto, soc0: 14, cargadores });
+  assert.equal(planificar({ ...args, tomasMin: 1 }).paradas[0].id, "destino:dA", "sin filtro, el mejor cargador de destino es el de una toma");
+  const e = planificar(args);
+  assert.equal(e.paradas[0].id, "destino:dB", "por defecto, el de una toma no vale ni para la carga en el destino");
+  assert.deepEqual(alternativas(e, 0, args).map((a) => a.id), [], "ni sale como alternativa");
+  assert.equal(cambiarParada(e, 0, "destino:dA", args), null);
   // si ningún cargador de destino llega al mínimo, no hay carga en el destino
-  const sin = planificarViaje(viaje, datos, { tomasMin: 8 });
-  assert.ok(!(sin.vuelta.paradas ?? []).some((p) => p.enDestino));
+  const sin = planificar({ ...args, tomasMin: 8 });
+  assert.ok(!(sin.paradas ?? []).some((p) => p.enDestino));
 });
 
-test("«Cargadores en el sitio» se guarda con el formulario; un valor que no es una opción, o un formulario guardado antes de existir, vuelve al de por defecto", () => {
-  assert.ok(CAMPOS_FORMULARIO.includes("tomas-min"));
-  const campos = ["bateria", "potencia-min", "tomas-min"];
-  const g = guardadoDeFormulario({ origen: null, destino: null, idaYVuelta: true, valores: { bateria: "95", "tomas-min": "4" } });
-  assert.equal(leerGuardado(g, { campos, minFecha: "2020-01-01" }).valores["tomas-min"], "4");
-  for (const malo of ["3", "abc", "", "0", "16"]) {
-    assert.equal(leerGuardado({ ...g, valores: { ...g.valores, "tomas-min": malo } }, { campos, minFecha: "2020-01-01" }).valores["tomas-min"], undefined, malo);
-  }
-  // un formulario guardado antes (sin el campo): se lee igual y el campo queda sin valor (la página deja el de por defecto, 2)
-  const viejo = { v: 1, origen: null, destino: null, por: [], idaYVuelta: true, valores: { bateria: "90", pago: "tesla_app", "potencia-min": "100" } };
-  const r = leerGuardado(viejo, { campos: CAMPOS_FORMULARIO, minFecha: "2020-01-01" });
-  assert.equal(r.valores.bateria, "90");
-  assert.equal(r.valores["potencia-min"], "100");
-  assert.equal(r.valores["tomas-min"], undefined);
-});
-
-test("CLI: --potencia-min y --tomas-min (solo con --planificar, uno de las opciones; por defecto, los de la página)", () => {
+test("CLI: --potencia-min y --tomas-min (uno de las opciones; por defecto, los de la página; sin --planificar también)", () => {
   assert.equal(potenciaMinDeArgumentos(leerArgumentos(["--planificar"])), POTENCIA_MIN_KW);
   assert.equal(tomasMinDeArgumentos(leerArgumentos(["--planificar"])), TOMAS_MIN_DEFECTO);
   assert.equal(tomasMinDeArgumentos(leerArgumentos([])), 2, "sin flag no hace falta --planificar");
@@ -1039,9 +928,9 @@ test("CLI: --potencia-min y --tomas-min (solo con --planificar, uno de las opcio
   for (const n of TOMAS_MIN) assert.equal(tomasMinDeArgumentos(leerArgumentos(["--planificar", "--tomas-min", String(n)])), n);
   assert.throws(() => tomasMinDeArgumentos(leerArgumentos(["--planificar", "--tomas-min", "3"])), /--tomas-min/);
   assert.throws(() => tomasMinDeArgumentos(leerArgumentos(["--planificar", "--tomas-min", "mucho"])), /no es un número/);
-  assert.throws(() => tomasMinDeArgumentos(leerArgumentos(["--tomas-min", "4"])), /solo vale con --planificar/);
+  assert.equal(tomasMinDeArgumentos(leerArgumentos(["--tomas-min", "4"])), 4);
   assert.throws(() => potenciaMinDeArgumentos(leerArgumentos(["--planificar", "--potencia-min", "120"])), /--potencia-min/);
-  assert.throws(() => potenciaMinDeArgumentos(leerArgumentos(["--potencia-min", "100"])), /solo vale con --planificar/);
+  assert.equal(potenciaMinDeArgumentos(leerArgumentos(["--potencia-min", "100"])), 100);
   assert.throws(() => leerArgumentos(["--tomas-min"]), /Falta el valor/);
 });
 
@@ -1051,135 +940,99 @@ test("datos reales: todos los sitios revisados tienen un número de cargadores y
   assert.deepEqual(fuera, CARGADORES.filter((c) => c.tomasCc === 1).map((c) => c.id));
 });
 
-// ------------------------------------------------------------------------------------------------ «Paradas»: tres niveles de «menos paradas» (usuario, 11-dic)
+// ------------------------------------------------------------------------------------------------ «Prioridad»: «tiempo» y «paradas» (Plan 03, usuario, 16-dic)
 
 // Mismo trayecto que el de «cargar por encima del 80 %»: cargadores a un 30, un 50 y un 70 % del gasto, el del medio con la potencia que se diga.
-// Con el del medio a 80 kW: 2 paradas rápidas al 80 % (255,9 min) frente a 1 parada al 100 % (258,8 min); con él a 50 kW, la parada única tarda 279,6 min.
+// Con el del medio a 80 kW: 2 paradas rápidas al 80 % (287,4 min) frente a 1 parada al 100 % (290,2 min); con él a 50 kW, la parada única tarda 311,1 min.
 const casoParadas = (potenciaMedio) => {
   const gasto = 100;
   return caso({ gasto, soc0: 70, minimo: 35, cargadores: [cargador("a", en(gasto, 30)), cargador("b", en(gasto, 50), { potencia: potenciaMedio }), cargador("c", en(gasto, 70))] });
 };
 const ids = (p) => p.paradas.map((x) => x.id);
 
-test("«Paradas»: niveles rapido (10 min), equilibrado (20) y minimas (40); por defecto rapido (usuario, 11-dic); PENALIZACION_PARADA_MIN sigue siendo 20", () => {
-  assert.deepEqual(NIVELES_PARADAS, ["rapido", "equilibrado", "minimas"]);
-  assert.equal(NIVEL_PARADAS_DEFECTO, "rapido");
-  assert.deepEqual(PENALIZACION_NIVEL_MIN, { rapido: 10, equilibrado: 20, minimas: 40 });
-  assert.equal(PENALIZACION_PARADA_MIN, 20);
-  assert.equal(PENALIZACION_NIVEL_MIN.equilibrado, PENALIZACION_PARADA_MIN);
+test("prioridad: «tiempo» (por defecto) y «paradas»; la puntuación es el tiempo mostrado y nada de penalizaciones de 10/20/40 min", () => {
+  assert.deepEqual(PRIORIDADES, ["tiempo", "paradas"]);
+  assert.equal(PRIORIDAD_DEFECTO, "tiempo");
+  assert.equal(PENALIZACION_TARJETA_MIN, 10);
   assert.equal(MIN_POR_PARADA, 10, "lo que se muestra por parada no cambia");
-  assert.deepEqual(PARADAS_TEXTO, { rapido: "Las justas para ir más rápido", equilibrado: "Equilibrado", minimas: "Las menos posibles" });
-  const p = { minutosTotal: 100, paradas: [1, 2] };
-  assert.equal(puntuacion(p), 100, "por defecto («rapido»): el tiempo mostrado");
-  assert.equal(puntuacion(p, "rapido"), 100);
-  assert.equal(puntuacion(p, "equilibrado"), 120);
-  assert.equal(puntuacion(p, "minimas"), 160);
-  assert.throws(() => puntuacion(p, "mucho"), /Paradas/);
+  const p = { minutosTotal: 100, paradas: [{ conTarjeta: true }, { conTarjeta: false }] };
+  assert.equal(puntuacion(p), 100, "el tiempo mostrado");
+  assert.equal(puntuacion(p, false), 100);
+  assert.equal(puntuacion(p, true), 110, "con tarjetas en modo flexible, +10 min por la parada donde no vale ninguna");
 });
 
-test("«Paradas»: «equilibrado» da los mismos planes de antes del selector, en los casos sintéticos y en la ruta real; sin la opción, «rapido»", () => {
-  // lo de siempre, con las cifras de antes de existir el selector (paradas, tope y tiempo total)
-  for (const [kw, esperadas, tope, total] of [[80, ["b"], 100, 258.771], [50, ["a", "c"], 80, 255.943]]) {
-    const a = casoParadas(kw);
-    const sin = planificar({ ...a, menosParadas: "equilibrado" });
-    assert.deepEqual(ids(sin), esperadas, `${kw} kW`);
-    assert.deepEqual(planificar(a), planificar({ ...a, menosParadas: "rapido" }), "sin la opción = «rapido»");
-    assert.equal(sin.topeUsado, tope);
-    cerca(sin.minutosTotal, total, 0.001);
-    cerca(puntuacion(sin, "equilibrado"), sin.minutosTotal + (PENALIZACION_PARADA_MIN - MIN_POR_PARADA) * sin.paradas.length, 1e-9, "la puntuación de siempre");
-  }
-  // una carga que no necesita elegir entre planes: igual con los tres niveles
-  const base = caso({ gasto: 100, soc0: 70, cargadores: [10, 48, 50, 55, 90].map((p) => cargador(`c${p}`, en(100, p))) });
-  for (const n of NIVELES_PARADAS) assert.deepEqual(ids(planificar({ ...base, menosParadas: n })), ids(planificar(base)), n);
-  // la ruta real Bilbao-Burgos con los cargadores reales
-  const tramos = leer("tests/casos/ruta_bilbao_burgos.json").tramos;
-  const ev = evaluarTrayecto({ tramos, P, velocidad: { relativa: 100 }, meteo: meteoFija({ T: 5, v: 0, d: 0, p: 0 }), salidaMs: SAL, soc0: 45, masaKg: masa(P), minimo: 20 });
-  const real = { tramos, adverso: ev.adverso, soc0: 45, cargadores: CARGADORES, curva: CURVA, pago: "toyota_go", minimo: 20, P };
-  const hoy = planificar(real);
-  assert.deepEqual(ids(hoy), ["miranda-leclerc"]);
-  assert.deepEqual(planificar({ ...real, menosParadas: "equilibrado" }), hoy);
-  // con 1 sola parada posible, los otros niveles tampoco cambian el plan de esta ruta
-  for (const n of ["rapido", "minimas"]) assert.deepEqual(ids(planificar({ ...real, menosParadas: n })), ["miranda-leclerc"], n);
-});
-
-test("«Paradas»: con una parada más rápida y otra con menos paradas, el nivel decide cuál se propone; los minutos mostrados no cambian", () => {
-  // cargador del medio a 80 kW: 2 paradas (a, c) al 80 % tardan 255,9 min; 1 parada (b) al 100 %, 258,8 min
+test("prioridad: «tiempo» da el plan que llega antes (el de siempre) y «paradas» el de menos paradas y, entre esos, el más rápido; cada uno trae el plan de la otra", () => {
+  // cargador del medio a 80 kW: 2 paradas (a, c) al 80 % tardan 287,4 min; 1 parada (b) al 100 %, 290,2 min
   const a80 = casoParadas(80);
-  const rapido = planificar({ ...a80, menosParadas: "rapido" });
-  const equilibrado = planificar({ ...a80, menosParadas: "equilibrado" });
-  const minimas = planificar({ ...a80, menosParadas: "minimas" });
-  assert.deepEqual(ids(rapido), ["a", "c"]);
-  assert.deepEqual(ids(equilibrado), ["b"]);
-  assert.deepEqual(ids(minimas), ["b"]);
-  cerca(rapido.minutosTotal, 255.943, 0.001);
-  cerca(equilibrado.minutosTotal, 258.771, 0.001);
-  assert.equal(rapido.topeUsado, TOPE_CARGA);
-  assert.equal(equilibrado.topeUsado, 100);
-  // cargador del medio a 50 kW: la parada única al 100 % tarda 279,6 min; solo «las menos posibles» la acepta
+  const t80 = planificar(a80);
+  const p80 = planificar({ ...a80, prioridad: "paradas" });
+  assert.deepEqual(planificar({ ...a80, prioridad: "tiempo" }), t80, "«tiempo» es lo de por defecto");
+  assert.deepEqual(ids(t80), ["a", "c"]);
+  assert.deepEqual(ids(p80), ["b"]);
+  cerca(t80.minutosTotal, 287.401, 0.001);
+  cerca(p80.minutosTotal, 290.236, 0.001);
+  assert.equal(t80.topeUsado, TOPE_CARGA);
+  assert.equal(p80.topeUsado, 100);
+  assert.deepEqual(t80.otra, { prioridad: "paradas", paradas: 1, minutosTotal: p80.minutosTotal, ids: ["b"] });
+  assert.deepEqual(p80.otra, { prioridad: "tiempo", paradas: 2, minutosTotal: t80.minutosTotal, ids: ["a", "c"] });
+  // cargador del medio a 50 kW: la parada única al 100 % tarda 311,1 min
   const a50 = casoParadas(50);
-  const e50 = planificar({ ...a50, menosParadas: "equilibrado" });
-  const m50 = planificar({ ...a50, menosParadas: "minimas" });
-  assert.deepEqual(ids(planificar({ ...a50, menosParadas: "rapido" })), ["a", "c"]);
-  assert.deepEqual(ids(e50), ["a", "c"]);
-  assert.deepEqual(ids(m50), ["b"]);
-  cerca(e50.minutosTotal, 255.943, 0.001);
-  cerca(m50.minutosTotal, 279.621, 0.001);
-  assert.ok(m50.minutosTotal - e50.minutosTotal > 20, "«las menos posibles» acepta 23 min más para una parada menos");
-  // lo mostrado es siempre el tiempo real: 10 min de gestión por parada y el total es la suma de sus partes, con cualquier nivel
-  for (const p of [rapido, equilibrado, minimas, e50, m50]) {
-    verificar(p, casoParadas(p === e50 || p === m50 ? 50 : 80));
+  const t50 = planificar(a50);
+  const p50 = planificar({ ...a50, prioridad: "paradas" });
+  assert.deepEqual(ids(t50), ["a", "c"]);
+  assert.deepEqual(ids(p50), ["b"]);
+  cerca(p50.minutosTotal, 311.088, 0.001);
+  assert.ok(p50.minutosTotal - t50.minutosTotal > 20, "«paradas» acepta 23 min más para una parada menos");
+  // «paradas» nunca tiene más paradas que «tiempo»; lo mostrado es siempre el tiempo real
+  for (const [p, a] of [[t80, a80], [p80, a80], [t50, a50], [p50, a50]]) {
+    verificar(p, a);
     assert.equal(p.minutosGestion, MIN_POR_PARADA * p.paradas.length);
     cerca(p.minutosTotal, p.minutosConducir + p.minutosCargar + p.minutosDesvio + p.minutosGestion, 1e-6);
   }
-  // la puntuación con la que se elige sí cambia con el nivel
-  cerca(puntuacion(equilibrado, "rapido"), equilibrado.minutosTotal, 1e-9);
-  cerca(puntuacion(rapido, "minimas"), rapido.minutosTotal + 30 * 2, 1e-9);
+  assert.ok(p80.paradas.length <= t80.paradas.length && p50.paradas.length <= t50.paradas.length);
 });
 
-test("«Paradas»: planificarViaje valida el nivel, lo devuelve en el estado y «Cambiar» no lo mezcla; por defecto, «rapido»", () => {
+test("prioridad: cuando un mismo plan es el más rápido y el de menos paradas, no hay otro (`otra` null); sin paradas tampoco", () => {
   const gasto = 100;
-  const cargadores = [10, 48, 50, 55, 90].map((p) => cargador(`c${p}`, en(gasto, p)));
-  const viaje = viajeDe({ gasto, soc0: 70, minimo: 25 });
-  const datos = { cargadores, curva: CURVA, P };
-  const base = planificarViaje(viaje, datos);
-  assert.equal(base.menosParadas, "rapido");
-  for (const n of NIVELES_PARADAS) assert.equal(planificarViaje(viaje, datos, { menosParadas: n }).menosParadas, n);
-  assert.deepEqual(planificarViaje(viaje, datos, { menosParadas: "rapido" }), base, "explícito = por defecto");
-  assert.throws(() => planificarViaje(viaje, datos, { menosParadas: "pocas" }), /Paradas: «pocas» no es ninguno de los niveles/);
-  assert.throws(() => planificarViaje(viaje, datos, { menosParadas: 20 }), /Paradas/);
-  // un nivel distinto cambia el plan donde toca: aquí, 2 paradas rápidas frente a 1 al 100 % (viaje a un solo trayecto de ida con cargador del medio de 80 kW)
-  const v80 = viajeDe({ gasto: 100, soc0: 70, minimo: 35 });
-  const d80 = { cargadores: [cargador("a", en(100, 30)), cargador("b", en(100, 50), { potencia: 80 }), cargador("c", en(100, 70))], curva: CURVA, P };
-  assert.deepEqual(ids(planificarViaje(v80, d80, { menosParadas: "rapido" }).ida), ["a", "c"]);
-  assert.deepEqual(ids(planificarViaje(v80, d80, { menosParadas: "equilibrado" }).ida), ["b"]);
-  assert.deepEqual(ids(planificarViaje(v80, d80).ida), ["a", "c"], "por defecto, «rapido»");
-  // «Cambiar» recalcula con las paradas que se eligen a mano: el nivel solo decide la propuesta inicial
-  const e = planificarViaje(v80, d80, { menosParadas: "rapido" });
-  assert.equal(e.menosParadas, "rapido");
-  assert.equal(cambiarParadaViaje(v80, e, "ida", 0, "b", d80)?.menosParadas, "rapido", "el estado conserva el nivel");
-});
-
-test("«Paradas» se guarda con el formulario; un valor que no es un nivel, o un formulario guardado antes de existir, vuelve a «equilibrado»", () => {
-  assert.ok(CAMPOS_FORMULARIO.includes("menos-paradas"));
-  const campos = ["bateria", "menos-paradas"];
-  const g = guardadoDeFormulario({ origen: null, destino: null, idaYVuelta: true, valores: { bateria: "95", "menos-paradas": "minimas" } });
-  assert.equal(leerGuardado(g, { campos, minFecha: "2020-01-01" }).valores["menos-paradas"], "minimas");
-  for (const malo of ["poco", "", "20", "RAPIDO"]) {
-    assert.equal(leerGuardado({ ...g, valores: { ...g.valores, "menos-paradas": malo } }, { campos, minFecha: "2020-01-01" }).valores["menos-paradas"], undefined, malo);
+  const a = caso({ gasto, soc0: 70, minimo: 25, cargadores: [10, 48, 50, 55, 90].map((p) => cargador(`c${p}`, en(gasto, p))) });
+  for (const prioridad of PRIORIDADES) {
+    const p = planificar({ ...a, prioridad });
+    assert.equal(p.paradas.length, 1);
+    assert.equal(p.otra, null, prioridad);
   }
-  // un formulario guardado antes de los dos selectores nuevos: se lee igual, sin valor (la página deja «equilibrado» y 2 cargadores)
-  const viejo = { v: 1, origen: null, destino: null, por: [], idaYVuelta: true, valores: { bateria: "90", pago: "tesla_app", "potencia-min": "100" } };
-  const r = leerGuardado(viejo, { campos: CAMPOS_FORMULARIO, minFecha: "2020-01-01" });
-  assert.deepEqual([r.valores.bateria, r.valores.pago, r.valores["potencia-min"], r.valores["menos-paradas"], r.valores["tomas-min"]], ["90", "tesla_app", "100", undefined, undefined]);
+  assert.deepEqual(planificar({ ...a, prioridad: "tiempo" }), planificar(a), "explícito = por defecto");
+  const sin = planificar(caso({ gasto: 30, soc0: 100, minimo: 0, cargadores: [cargador("x", en(30, 50))] }));
+  assert.equal(sin.paradas.length, 0);
+  assert.equal(sin.otra, null);
 });
 
-test("CLI: --paradas rapido|equilibrado|minimas (solo con --planificar; por defecto «rapido»)", () => {
-  assert.equal(paradasDeArgumentos(leerArgumentos(["--planificar"])), "rapido");
-  assert.equal(paradasDeArgumentos(leerArgumentos([])), "rapido", "sin flag no hace falta --planificar");
-  for (const n of NIVELES_PARADAS) assert.equal(paradasDeArgumentos(leerArgumentos(["--planificar", "--paradas", n])), n);
-  assert.equal(paradasDeArgumentos(leerArgumentos(["--planificar", "--paradas", "MINIMAS"])), "minimas");
-  assert.throws(() => paradasDeArgumentos(leerArgumentos(["--planificar", "--paradas", "pocas"])), /--paradas: «pocas» no es ninguno de rapido, equilibrado, minimas/);
-  assert.throws(() => paradasDeArgumentos(leerArgumentos(["--paradas", "minimas"])), /--paradas solo vale con --planificar/);
+test("prioridad: se valida, y en la ruta real Bilbao-Burgos las dos dan el mismo plan de una parada", () => {
+  const a = casoParadas(80);
+  assert.throws(() => planificar({ ...a, prioridad: "pocas" }), /Prioridad/);
+  assert.throws(() => planificar({ ...a, menosParadas: "minimas", prioridad: "otra" }), /Prioridad/);
+  const tramos = leer("tests/casos/ruta_bilbao_burgos.json").tramos;
+  const ev = simularEscenarios({ tramos, P, velocidad: { relativa: 100 }, meteo: meteoFija({ T: 5, v: 0, d: 0, p: 0 }), salidaMs: SAL, soc0: 45, masaKg: masa(P) }).previsto;
+  const real = { tramos, escenario: ev, soc0: 45, cargadores: CARGADORES, curva: CURVA, pago: "toyota_go", minimo: 20, P };
+  assert.deepEqual(ids(planificar(real)), ["zunder-pancorbo"]);
+  assert.deepEqual(ids(planificar({ ...real, prioridad: "paradas" })), ["zunder-pancorbo"]);
+  // «Cambiar» recalcula con las paradas que se eligen a mano: la prioridad solo decide la propuesta inicial
+  const t = { ...a, prioridad: "tiempo" };
+  const cambiado = cambiarParada(planificar(t), 0, "b", t);
+  assert.ok(cambiado === null || cambiado.paradas.some((p) => p.id === "b"), "si cabe, la parada elegida está en el plan");
+});
+
+test("CLI: --prioridad tiempo|paradas (por defecto «tiempo»); --paradas de antes se convierte (rapido y equilibrado → tiempo, minimas → paradas)", () => {
+  assert.equal(prioridadDeArgumentos(leerArgumentos([])), "tiempo");
+  for (const n of PRIORIDADES) assert.equal(prioridadDeArgumentos(leerArgumentos(["--prioridad", n])), n);
+  assert.equal(prioridadDeArgumentos(leerArgumentos(["--prioridad", "PARADAS"])), "paradas");
+  assert.equal(prioridadDeArgumentos(leerArgumentos(["--paradas", "rapido"])), "tiempo");
+  assert.equal(prioridadDeArgumentos(leerArgumentos(["--paradas", "equilibrado"])), "tiempo");
+  assert.equal(prioridadDeArgumentos(leerArgumentos(["--paradas", "MINIMAS"])), "paradas");
+  assert.equal(prioridadDeArgumentos(leerArgumentos(["--paradas", "paradas"])), "paradas");
+  assert.throws(() => prioridadDeArgumentos(leerArgumentos(["--prioridad", "pocas"])), /--prioridad: «pocas» no es ninguna de tiempo, paradas/);
+  assert.throws(() => prioridadDeArgumentos(leerArgumentos(["--paradas", "pocas"])), /--paradas: «pocas» no es ninguno de rapido, equilibrado, minimas/);
+  assert.throws(() => prioridadDeArgumentos(leerArgumentos(["--prioridad", "tiempo", "--paradas", "minimas"])), /se contradicen/);
+  assert.equal(prioridadDeArgumentos(leerArgumentos(["--prioridad", "paradas", "--paradas", "minimas"])), "paradas", "la misma cosa dicha dos veces no choca");
   assert.throws(() => leerArgumentos(["--paradas"]), /Falta el valor/);
 });
 
@@ -1225,7 +1078,7 @@ test("reloj: dos paradas, cada llegadaMs y salidaMs cuadran con el cálculo a ma
   const plan = planificar(a);
   assert.equal(plan.paradas.length, 2);
   assert.ok(plan.paradas.every((p) => p.desvioKm > 0), "cada parada tiene su desvío");
-  assert.equal(a.adverso.salidaMs, SAL);
+  assert.equal(a.escenario.salidaMs, SAL);
   comprobarReloj(plan, SAL);
   // la primera llegada, a mano y sin fórmulas del plan: km / 100 h al volante + media vuelta de desvío (desvioKm / 40 km/h)
   const p0 = plan.paradas[0];
@@ -1248,16 +1101,15 @@ test("reloj: una salida distinta mueve todas las horas lo mismo", () => {
   const cargadores = [10, 30, 45, 60, 80, 100, 120, 140].map((p) => cargador(`c${p}`, en(gasto, (p / 180) * 100), { off: 1 }));
   const a = caso({ gasto, soc0: 90, cargadores });
   const base = planificar(a);
-  const tarde = planificar({ ...a, adverso: { ...a.adverso, salidaMs: SAL + 5 * 3600000 } });
+  const tarde = planificar({ ...a, escenario: { ...a.escenario, salidaMs: SAL + 5 * 3600000 } });
   comprobarReloj(tarde, SAL + 5 * 3600000);
   base.paradas.forEach((p, i) => hasta1ms(tarde.paradas[i].llegadaMs - p.llegadaMs, 5 * 3600000, `parada ${i}`));
 });
 
 test("reloj: la carga en el destino de la vuelta llega a la salida de la vuelta más media vuelta de desvío", () => {
   const gasto = 100;
-  const cargadores = [cargador("c50", en(gasto, 50)), cargador("dest", en(gasto, 100), { off: 1, precios: { toyota_go: 0.55 } })];
-  const viaje = viajeDe({ gasto, soc0: 70, minimo: 0 });
-  const v = planificarViaje(viaje, { cargadores, curva: CURVA, P }).vuelta;
+  const cargadores = [cargador("c50", en(gasto, 50)), cargador("dest", en(gasto, 100), { off: 6, precios: { toyota_go: 0.55 } })];
+  const v = planificar(casoVuelta({ gasto, soc0: 13, cargadores }));
   assert.equal(v.paradas[0].enDestino, true);
   const d = v.paradas[0];
   hasta1ms(d.llegadaMs, SAL + (d.desvioKm / V_DESVIO_KMH) * 30 * MS_MIN, "llegada a la carga en el destino");
@@ -1266,27 +1118,26 @@ test("reloj: la carga en el destino de la vuelta llega a la salida de la vuelta 
   // la parada de ruta de la vuelta va después, con lo ya gastado en la carga del destino
   assert.ok(v.paradas.length === 1 || v.paradas[1].llegadaMs > d.salidaMs);
 });
-
 test("reloj: sin `salidaMs` (o sin `tNodo`) en el escenario, los campos del reloj son null, nada falla y los textos son los de siempre", () => {
   const gasto = 180;
   const cargadores = [50, 55, 60, 65, 70, 75, 115, 120, 125, 130].map((p) => cargador(`c${p}`, kmPara(p)));
   const a = caso({ gasto, soc0: 90, cargadores });
-  const { salidaMs, ...sinSalida } = a.adverso;
-  const { tNodo, ...sinTNodo } = a.adverso;
-  for (const adverso of [sinSalida, sinTNodo, { ...a.adverso, salidaMs: NaN }, { ...a.adverso, tNodo: [] }]) {
-    const plan = planificar({ ...a, adverso });
+  const { salidaMs, ...sinSalida } = a.escenario;
+  const { tNodo, ...sinTNodo } = a.escenario;
+  for (const escenario of [sinSalida, sinTNodo, { ...a.escenario, salidaMs: NaN }, { ...a.escenario, tNodo: [] }]) {
+    const plan = planificar({ ...a, escenario });
     assert.equal(plan.paradas.length, 2);
     assert.equal(plan.llegadaMs, null);
     assert.equal(plan.salidaMs, null);
     for (const p of plan.paradas) { assert.equal(p.llegadaMs, null); assert.equal(p.salidaMs, null); }
-    assert.ok(cambiarParada(plan, 0, alternativas(plan, 0, { ...a, adverso })[0].id, { ...a, adverso }));
-    const x = textosPlan(plan, { pago: "toyota_go", kmTotal: a.adverso.km });
+    assert.ok(cambiarParada(plan, 0, alternativas(plan, 0, { ...a, escenario })[0].id, { ...a, escenario }));
+    const x = textosDe(plan, a.escenario.km);
     for (const p of x.paradas) assert.match(sn(p.texto), / · llegas con \d+ % · cargas hasta /);
     assert.match(sn(x.totales), /^2 paradas · viaje .* \(cargando .*\) · \d+,\d\d €$/);
   }
   // el mismo plan, con reloj: solo cambian las dos frases
-  const con = textosPlan(planificar(a), { pago: "toyota_go", kmTotal: a.adverso.km });
-  const sin = textosPlan(planificar({ ...a, adverso: sinSalida }), { pago: "toyota_go", kmTotal: a.adverso.km });
+  const con = textosDe(planificar(a), a.escenario.km);
+  const sin = textosDe(planificar({ ...a, escenario: sinSalida }), a.escenario.km);
   assert.equal(sn(con.paradas[0].texto).replace(/ a las \d\d:\d\d con/, " con"), sn(sin.paradas[0].texto));
   assert.equal(sn(con.totales).replace(/ · llegada hacia las \d\d:\d\d$/, ""), sn(sin.totales));
   // sin plan, sin llegada
@@ -1312,8 +1163,8 @@ function planALas(llegada, cargadores, opciones = {}) {
   const base = planificar(a); // el desfase entre salir y llegar al cargador no depende de la hora
   assert.equal(base.paradas.length, 1, "una parada");
   const salidaMs = llegada - (base.paradas[0].llegadaMs - base.salidaMs);
-  const adverso = { ...a.adverso, salidaMs };
-  const args = { ...a, adverso };
+  const escenario = { ...a.escenario, salidaMs };
+  const args = { ...a, escenario };
   return { args, plan: planificar(args), p: planificar(args).paradas[0] };
 }
 
@@ -1336,7 +1187,7 @@ test("precios por hora: la parada cobra el precio del tramo de su hora de llegad
     assert.equal(p.euros, centimos2(p.kwhFacturados * precio), `${franja}: euros = kWh facturados × precio`);
     assert.equal(plan.euros, p.euros);
     assert.equal(p.precioAprox, false);
-    const t = sn(textoParada(p, args.adverso.km).texto);
+    const t = sn(textoParada(p, args.escenario.km).texto);
     assert.match(t, new RegExp(`· 0,\\d\\d €/kWh \\(${franja}\\) · \\d+,\\d\\d €( · desvío .*)?$`), t);
   }
 });
@@ -1368,17 +1219,17 @@ test("precios por hora: una carga que cruza de tramo conserva el precio de la ho
 test("precios por hora: sin reloj (sin `salidaMs`), el tramo más caro, sin franja, y los textos dan el rango", () => {
   const km = en(100, 50);
   const a = caso({ gasto: 100, soc0: 60, cargadores: [zun("z", km)], pago: "zunder_app" });
-  const { salidaMs, ...sinSalida } = a.adverso;
-  const plan = planificar({ ...a, adverso: sinSalida });
+  const { salidaMs, ...sinSalida } = a.escenario;
+  const plan = planificar({ ...a, escenario: sinSalida });
   const p = plan.paradas[0];
   assert.equal(plan.paradas.length, 1);
   assert.equal(p.llegadaMs, null);
   assert.deepEqual([p.precio, p.precioFranja, p.precioRango], [0.69, null, { min: 0.55, max: 0.69 }]);
   assert.equal(p.euros, centimos2(p.kwhFacturados * 0.69));
-  const t = sn(textoParada(p, a.adverso.km).texto);
+  const t = sn(textoParada(p, a.escenario.km).texto);
   assert.match(t, / · 0,55–0,69 €\/kWh según la hora · \d+,\d\d €( · desvío .*)?$/);
   assert.ok(!/object|NaN|undefined/.test(t));
-  assert.match(sn(textosPlan(plan, { pago: "zunder_app", kmTotal: a.adverso.km }).paradas[0].texto), /0,55–0,69 €\/kWh según la hora/);
+  assert.match(sn(textosDe(plan, a.escenario.km).paradas[0].texto), /0,55–0,69 €\/kWh según la hora/);
 });
 
 test("precios por hora: al ELEGIR cuenta la hora a la que se pasa por el punto (salida + tNodo, sin paradas): a igual tiempo gana el más barato de esa hora", () => {
@@ -1388,18 +1239,18 @@ test("precios por hora: al ELEGIR cuenta la hora a la que se pasa por el punto (
   const gana = (pasoAs) => {
     const a = caso({ gasto: 100, soc0: 60, cargadores: lista, pago: "zunder_app" });
     const idx = cercanos(a.tramos, lista)[0].idx;
-    const salidaMs = pasoAs - Math.round(a.adverso.tNodo[idx] * 1000);
-    return planificar({ ...a, adverso: { ...a.adverso, salidaMs } }).paradas[0];
+    const salidaMs = pasoAs - Math.round(a.escenario.tNodo[idx] * 1000);
+    return planificar({ ...a, escenario: { ...a.escenario, salidaMs } }).paradas[0];
   };
   assert.equal(gana(madrid(2026, 12, 2, 3)).id, "por-horas", "de noche el de horas cuesta 0,55 < 0,60");
   assert.equal(gana(madrid(2026, 12, 2, 15)).id, "fijo", "por la tarde cuesta 0,66 > 0,60");
   // sin reloj, el de horas vale su tramo más caro (0,69): gana el fijo
   const a = caso({ gasto: 100, soc0: 60, cargadores: lista, pago: "zunder_app" });
-  const { salidaMs, ...sinSalida } = a.adverso;
-  assert.equal(planificar({ ...a, adverso: sinSalida }).paradas[0].id, "fijo");
+  const { salidaMs, ...sinSalida } = a.escenario;
+  assert.equal(planificar({ ...a, escenario: sinSalida }).paradas[0].id, "fijo");
   // los candidatos que se preparan llevan ese precio
   const idx = cercanos(a.tramos, lista)[0].idx;
-  const cs = candidatos({ tramos: a.tramos }, lista, "zunder_app", 50, { salidaMs: madrid(2026, 12, 2, 3) - Math.round(a.adverso.tNodo[idx] * 1000), tNodo: a.adverso.tNodo });
+  const cs = candidatos({ tramos: a.tramos }, lista, "zunder_app", 50, { salidaMs: madrid(2026, 12, 2, 3) - Math.round(a.escenario.tNodo[idx] * 1000), tNodo: a.escenario.tNodo });
   assert.deepEqual(cs.map((c) => [c.id, c.precio]), [["fijo", 0.6], ["por-horas", 0.55]]); // a igual posición, por id
 });
 
@@ -1422,8 +1273,8 @@ test("precios por hora: con precios numéricos el plan es exactamente el de siem
   assert.equal(hor.minutosTotal, base.minutosTotal);
   assert.equal(hor.paradas[0].precioFranja, "de 0 a 24 h");
   // sin reloj tampoco hay diferencia con números
-  const { salidaMs, ...sinSalida } = a.adverso;
-  const sin = planificar({ ...a, adverso: sinSalida });
+  const { salidaMs, ...sinSalida } = a.escenario;
+  const sin = planificar({ ...a, escenario: sinSalida });
   assert.equal(sin.paradas[0].precio, base.paradas[0].precio);
   assert.deepEqual(sin.paradas.map((x) => x.euros), base.paradas.map((x) => x.euros));
 });
@@ -1442,32 +1293,33 @@ test("precios por hora: «Cambiar» y las alternativas dan el precio de la hora 
   const nuevo = cambiarParada(plan, 0, alt.id, args);
   assert.deepEqual([nuevo.paradas[0].precio, nuevo.paradas[0].precioFranja], [alt.precio, alt.precioFranja]);
   // sin reloj, la alternativa muestra el rango
-  const { salidaMs, ...sinSalida } = args.adverso;
-  const sin = { ...args, adverso: sinSalida };
+  const { salidaMs, ...sinSalida } = args.escenario;
+  const sin = { ...args, escenario: sinSalida };
   const p0 = planificar(sin);
   const [alt2] = alternativas(p0, 0, sin);
   assert.equal(alt2.precioFranja, null);
   assert.match(sn(textoAlternativa(alt2)), /· 0,55–0,69 €\/kWh según la hora$/);
 });
 
-test("precios por hora: `planificarViaje` lleva los festivos de `datos` a la ida y a la vuelta, y funciona sin ellos", () => {
+test("precios por hora: `evaluarViaje` lleva los festivos de `datosCarga` a la ida y a la vuelta, y funciona sin ellos", () => {
   const gasto = 100;
   const cargadores = [10, 48, 50, 55, 90].map((p) => zun(`z${p}`, en(gasto, p)));
-  const viaje = viajeDe({ gasto, soc0: 70, minimo: 25 });
-  const con = planificarViaje(viaje, { cargadores, curva: CURVA, P, festivos: new Set(["2026-12-01"]) }, { pago: "zunder_app" });
-  const sin = planificarViaje(viaje, { cargadores, curva: CURVA, P }, { pago: "zunder_app" });
-  const sinSet = planificarViaje(viaje, { cargadores, curva: CURVA, P, festivos: new Set() }, { pago: "zunder_app" });
-  for (const id of ["ida", "vuelta"]) {
-    assert.ok(con[id].paradas.length >= 1, id);
-    for (const p of con[id].paradas) {
+  const aj = ajustesEv({}, { soc0: 70, minimo: 25 });
+  const hacer = (festivos) => evaluarViaje(sintetico({ km: kmPara(gasto), cargadores, ...(festivos ? { festivos } : {}) }), aj);
+  const con = hacer(new Set(["2026-12-22"])).trayectos;
+  const sin = hacer(null).trayectos;
+  const sinSet = hacer(new Set()).trayectos;
+  for (const i of [0, 1]) {
+    const id = ["ida", "vuelta"][i];
+    assert.ok(con[i].paradas.length >= 1, id);
+    for (const p of con[i].paradas) {
       assert.equal(p.precioFranja, "fin de semana o festivo", `${id}: martes festivo`);
       assert.equal(p.precio, 0.55);
     }
-    for (const p of sin[id].paradas) assert.match(p.precioFranja, /^de \d+ a \d+ h$/, `${id}: martes normal`);
+    for (const p of sin[i].paradas) assert.match(p.precioFranja, /^de \d+ a \d+ h$/, `${id}: martes normal`);
   }
   assert.deepEqual(sin, sinSet, "sin `festivos` es lo mismo que una lista vacía");
 });
-
 // ------------------------------------------------------------------------------------------------ precio variable (Zunder: un precio aproximado que cambia cada día)
 
 /** Un sitio Zunder revisado de los datos (con su `preciosVariables`) puesto a `km` de la recta; `otro` = un segundo, algo antes y con 1 km de desvío (para tener alternativa). */
@@ -1485,7 +1337,7 @@ test("precio variable: pagando con la app de Zunder o «directo» en un Zunder, 
     const p = plan.paradas[0];
     assert.equal(p.precio, 0.69, pago);
     assert.deepEqual([p.precioAprox, p.precioVariable, p.precioFranja, p.precioRango], [true, true, null, null], pago);
-    const x = textosPlan(plan, { pago, kmTotal: plan.kmTotal });
+    const x = textosDe(plan, plan.kmTotal);
     assert.match(sn(x.paradas[0].texto), / · ≈ 0,69 €\/kWh · ≈ \d+,\d\d €( · desvío \d+ km)?$/, pago);
     assert.match(sn(x.totales), / · ≈ \d+,\d\d €/, pago);
     assert.equal(notaPrecioVariable(plan.paradas), NOTA_ZUNDER, pago);
@@ -1506,8 +1358,8 @@ test("precio variable: pagando con una tarjeta Toyota en el mismo sitio Zunder, 
     const plan = planificar(a);
     const p = plan.paradas[0];
     assert.deepEqual([p.precioAprox, p.precioVariable], [false, false], pago);
-    assert.doesNotMatch(sn(textosPlan(plan, { pago, kmTotal: plan.kmTotal }).paradas[0].texto), /≈|€\/kWh/, pago);
-    assert.doesNotMatch(sn(textosPlan(plan, { pago, kmTotal: plan.kmTotal }).totales), /≈/, pago);
+    assert.doesNotMatch(sn(textosDe(plan, plan.kmTotal).paradas[0].texto), /≈|€\/kWh/, pago);
+    assert.doesNotMatch(sn(textosDe(plan, plan.kmTotal).totales), /≈/, pago);
     const alts = alternativas(plan, 0, a);
     assert.deepEqual([alts[0].precioAprox, alts[0].precioVariable], [false, false], pago);
     assert.equal(notaPrecioVariable([...plan.paradas, ...alts]), null, pago);
@@ -1524,7 +1376,7 @@ test("precio variable: una estación Zunder del censo también lleva la marca (a
     const plan = planificar(caso({ gasto: 100, soc0: 60, cargadores: [z], pago }));
     const p = plan.paradas[0];
     assert.deepEqual([p.precio, p.precioAprox, p.precioVariable], [0.69, true, true], pago);
-    assert.match(sn(textosPlan(plan, { pago, kmTotal: plan.kmTotal }).paradas[0].texto), /≈ 0,69 €\/kWh · ≈ [\d,]+ € .*sin revisar$|≈ 0,69 €\/kWh · ≈ [\d,]+ € · sin revisar$/, pago);
+    assert.match(sn(textosDe(plan, plan.kmTotal).paradas[0].texto), /≈ 0,69 €\/kWh · ≈ [\d,]+ € .*sin revisar$|≈ 0,69 €\/kWh · ≈ [\d,]+ € · sin revisar$/, pago);
     assert.equal(notaPrecioVariable(plan.paradas), NOTA_ZUNDER, pago);
   }
   const era = planificar(caso({ gasto: 100, soc0: 60, cargadores: [e], pago: "directo" })).paradas[0];
@@ -1537,88 +1389,32 @@ test("precio variable: una estación Zunder del censo también lleva la marca (a
 
 // ------------------------------------------------------------------------------------------------ «Salgo de vuelta con N %»
 
-test("«Salgo de vuelta con» vacío: el plan es el de siempre, con la carga en el destino incluida (deepEqual)", () => {
+test("«Salgo de vuelta con» N: la vuelta sale con N, NO ofrece carga en el destino aunque haya cargadores allí, no sube la llegada de la ida y no depende de ella", () => {
   const gasto = 100;
-  const cargadores = [cargador("c50", en(gasto, 50)), cargador("dest", en(gasto, 100), { off: 1 })];
-  const viaje = viajeDe({ gasto, soc0: 70, minimo: 0 });
-  const hoy = planificarViaje(viaje, { cargadores, curva: CURVA, P });
-  assert.equal(hoy.vuelta.cargaDestino, true, "sin el campo, la vuelta empieza con la carga en el destino");
-  for (const vacio of [null, undefined]) {
-    const igual = { ...viaje, entrada: { ...viaje.entrada, socVuelta: vacio } };
-    assert.deepEqual(planificarViaje(igual, { cargadores, curva: CURVA, P }), hoy);
-  }
-});
-
-test("«Salgo de vuelta con» N: la vuelta sale con N en el plan y NO ofrece carga en el destino aunque la ida llegue casi vacía y haya cargadores allí", () => {
-  const gasto = 100;
-  const cargadores = [cargador("c50", en(gasto, 50)), cargador("dest", en(gasto, 100), { off: 1 })];
-  const hoy = planificarViaje(viajeDe({ gasto, soc0: 70, minimo: 0 }), { cargadores, curva: CURVA, P });
-  cerca(hoy.ida.llegadaPct, 10, 1e-6, "la ida acaba al 10 %");
+  const cargadores = [cargador("c50", en(gasto, 50)), cargador("dest", en(gasto, 100), { off: 6 })];
+  const obt = sintetico({ km: kmPara(gasto), cargadores });
+  const aj = (viaje) => ajustesEv({}, { soc0: 70, minimo: 0, ...viaje });
+  const sin = evaluarViaje(obt, aj({})).trayectos;
+  assert.equal(sin[1].paradas[0].enDestino, true, "sin el campo, la vuelta empieza con la carga en el destino");
   for (const n of [60, 80, 100]) {
-    const viaje = viajeDe({ gasto, soc0: 70, minimo: 0, socVuelta: n });
-    const estado = planificarViaje(viaje, { cargadores, curva: CURVA, P });
-    const v = estado.vuelta;
-    assert.equal(viaje.trayectos[1].evaluacion.central.socNodo[0], n);
-    assert.equal(viaje.trayectos[1].evaluacion.adverso.socNodo[0], n);
-    assert.equal(v.salidaPct, n, `la vuelta sale con ${n} %`);
-    assert.ok(!v.sinPlan && !v.cargaDestino && !v.sinCargaDestino);
+    const [ida, v] = evaluarViaje(obt, aj({ socVuelta: n })).trayectos;
+    assert.equal(v.bateria.salidaPct, n, `la vuelta sale con ${n} %`);
+    assert.equal(v.estado, "con_paradas");
     assert.ok(v.paradas.length >= 1 && v.paradas.every((p) => !p.enDestino && !String(p.id).startsWith("destino:")), "paradas de ruta normales");
-    verificar(v, { adverso: viaje.trayectos[1].evaluacion.adverso, soc0: n, minimo: 0 });
-    assert.deepEqual(estado.ida, hoy.ida, "la ida no cambia");
+    assert.equal(ida.objetivoLlegadaPct, null, "la ida no sube su llegada");
+    cerca(ida.bateria.finalPct, 10, 1e-6, "la ida acaba al margen");
   }
-});
-
-test("«Salgo de vuelta con» N: si N basta no hay paradas; si no basta, rige el plan normal de la vuelta, nunca la carga en el destino", () => {
-  const gasto = 60;
-  const cargadores = [cargador("dest", en(gasto, 100), { off: 0.5 }), cargador("medio", en(gasto, 50))];
-  const datos = { cargadores, curva: CURVA, P };
-  const hoy = planificarViaje(viajeDe({ gasto, soc0: 70, minimo: 0 }), datos).vuelta;
-  assert.equal(hoy.cargaDestino, true, "sin el campo, la vuelta carga en el destino");
-  const basta = viajeDe({ gasto, soc0: 70, minimo: 0, socVuelta: 80 });
-  const b = planificarViaje(basta, datos).vuelta;
-  assert.ok(!b.sinPlan && b.paradas.length === 0 && !b.cargaDestino);
-  cerca(b.salidaPct, 80);
-  cerca(b.llegadaPct, 20, 1e-6, "80 − 60");
-  const justo = viajeDe({ gasto, soc0: 70, minimo: 0, socVuelta: 40 });
-  const j = planificarViaje(justo, datos).vuelta;
-  assert.ok(!j.sinPlan && j.paradas.length >= 1 && j.paradas.every((p) => !p.enDestino), "con 40 % no llega: plan de ruta con el cargador del medio");
-  assert.ok(j.paradas.some((p) => p.id === "medio"));
-  verificar(j, { adverso: justo.trayectos[1].evaluacion.adverso, soc0: 40, minimo: 0 });
-  // «Cambiar» y las alternativas de esa vuelta son de ruta
-  const alts = alternativasViaje(justo, planificarViaje(justo, datos), "vuelta", 0, datos);
-  assert.ok(alts.every((a) => !a.enDestino));
-});
-
-test("«Salgo de vuelta con» N sin plan posible: los mensajes de siempre, nunca el de «a menos de 10 km del destino»", () => {
-  const gasto = 60;
-  // Hay un cargador a 5 km del destino (de los de «carga en el destino») pero ninguno en la ruta de la vuelta
-  const soloDestino = [cargador("dest", en(gasto, 100), { off: 5 })];
-  const hoy = planificarViaje(viajeDe({ gasto, soc0: 70, minimo: 0 }), { cargadores: soloDestino, curva: CURVA, P }).vuelta;
-  assert.equal(hoy.cargaDestino, true);
-  const v1 = planificarViaje(viajeDe({ gasto, soc0: 70, minimo: 0, socVuelta: 30 }), { cargadores: soloDestino, curva: CURVA, P }).vuelta;
-  assert.equal(v1.sinPlan, "sin_cargadores");
-  assert.ok(!v1.sinCargaDestino);
-  assert.equal(textosPlan(v1, { pago: "toyota_go", id: "vuelta" }).mensaje, MENSAJE_SIN_CARGADORES);
-  // Con un cargador en la ruta, pero tan al final de la vuelta que con N no se llega a él: «no se puede», sin la frase del destino
-  const tarde = [cargador("tarde", en(gasto, 5)), cargador("dest", en(gasto, 100), { off: 5 })]; // la vuelta va hacia el sur: en(gasto, 5) queda casi al final
-  const v2 = planificarViaje(viajeDe({ gasto, soc0: 70, minimo: 0, socVuelta: 30 }), { cargadores: tarde, curva: CURVA, P }).vuelta;
-  assert.equal(v2.sinPlan, "imposible");
-  assert.ok(!v2.sinCargaDestino);
-  const msg = textosPlan(v2, { pago: "toyota_go", id: "vuelta" }).mensaje;
-  assert.equal(msg, MENSAJE_SIN_PLAN);
-  assert.ok(!/10 km|destino/.test(msg));
-});
-
-test("«Salgo de vuelta con» N: la vuelta se planifica aunque la ida no tenga plan (no depende de ella)", () => {
-  const gasto = 60;
-  const datos = { cargadores: [], curva: CURVA, P };
-  const hoy = planificarViaje(viajeDe({ gasto, soc0: 20, minimo: 0 }), datos);
-  assert.ok(hoy.ida.sinPlan);
-  assert.equal(hoy.vuelta.sinPlan, "ida", "sin el campo, la vuelta depende de la ida");
-  const con = planificarViaje(viajeDe({ gasto, soc0: 20, minimo: 0, socVuelta: 80 }), datos);
-  assert.ok(con.ida.sinPlan);
-  assert.ok(!con.vuelta.sinPlan && con.vuelta.paradas.length === 0);
-  cerca(con.vuelta.salidaPct, 80);
+  // si N basta no hay paradas
+  const corta = sintetico({ km: kmPara(60), cargadores: [cargador("medio", en(60, 50))] });
+  const basta = evaluarViaje(corta, aj({ socVuelta: 80 })).trayectos[1];
+  assert.equal(basta.paradas.length, 0);
+  cerca(basta.bateria.finalPct, 20, 1e-6, "80 − 60");
+  // la vuelta se planifica aunque la ida no tenga plan (no depende de ella)
+  const sinCarga = sintetico({ km: kmPara(60), cargadores: [] });
+  const [idaSin, vCon] = evaluarViaje(sinCarga, aj({ soc0: 20, socVuelta: 80 })).trayectos;
+  assert.equal(idaSin.estado, "sin_plan");
+  assert.notEqual(vCon.estado, "sin_plan");
+  assert.equal(evaluarViaje(sinCarga, aj({ soc0: 20 })).trayectos[1].estado, "sin_plan", "sin el campo, la vuelta depende de la ida");
 });
 
 test("«Salgo de vuelta con»: el campo está en la página, dentro del bloque «Vuelta», opcional y vacío por defecto", () => {
@@ -1638,9 +1434,9 @@ test("«Salgo de vuelta con»: el campo está en la página, dentro del bloque �
 });
 
 test("«Salgo de vuelta con» se guarda y se restaura con el formulario; uno guardado antes de existir se lee y el campo queda vacío", () => {
-  assert.ok(CAMPOS_FORMULARIO.includes("soc-vuelta"));
-  assert.equal(new Set(CAMPOS_FORMULARIO).size, CAMPOS_FORMULARIO.length, "sin ids repetidos");
-  const opc = { campos: CAMPOS_FORMULARIO, minFecha: "2020-01-01" };
+  assert.ok(CAMPOS_VIAJE.includes("soc-vuelta"));
+  assert.equal(new Set(CAMPOS_VIAJE).size, CAMPOS_VIAJE.length, "sin ids repetidos");
+  const opc = { campos: CAMPOS_VIAJE, minFecha: "2020-01-01" };
   const con = guardadoDeFormulario({ origen: null, destino: null, idaYVuelta: true, valores: { bateria: "95", "soc-vuelta": "80", modo: "normal" } });
   assert.equal(con.valores["soc-vuelta"], "80");
   assert.equal(con.v, 1, "mismo formato de formulario guardado");

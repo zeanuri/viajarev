@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "actualizado": "2026-12-16",
+  "nota": "Tarjetas de PRUEBA para los tests del motor (no son datos reales ni los de datos/tarjetas.json).",
+  "tarjetas": [
+    { "id": "prueba-iberdrola", "nombre": "Tarjeta Iberdrola de prueba", "tipo": "red", "redes": ["Iberdrola"], "precios": { "porDefecto": 0.4, "porRed": { "Iberdrola": 0.4 } }, "cuota": null, "fuente": "https://example.org/prueba", "fecha": "2026-12-16" },
+    { "id": "prueba-zunder", "nombre": "App Zunder de prueba", "tipo": "red", "redes": ["Zunder"], "precios": { "porDefecto": 0.45, "porRed": {} }, "cuota": null, "fuente": "https://example.org/prueba", "fecha": "2026-12-16" },
+    { "id": "prueba-itinerancia", "nombre": "Itinerancia de prueba", "tipo": "itinerancia", "redes": "todas", "precios": { "porDefecto": 0.75, "porRed": { "Repsol": 0.5 } }, "cuota": "2 EUR/mes", "fuente": "https://example.org/prueba", "fecha": "2026-12-16" },
+    { "id": "prueba-sin-precio", "nombre": "Tarjeta de prueba sin precio", "tipo": "red", "redes": ["Endesa"], "precios": { "porDefecto": null, "porRed": {} }, "cuota": null, "fuente": "https://example.org/prueba", "fecha": "2026-12-16" }
+  ]
+}

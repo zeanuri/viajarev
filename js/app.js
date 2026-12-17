@@ -1,28 +1,37 @@
-// La página: formulario, selectores de lugar con mapa, favoritos, estados de carga y fallo, y el resultado.
-// El cálculo está en calculo.js y los textos en vista.js; aquí solo hay DOM.
+// La página: formulario plegable con franja de ajustes, selectores de lugar con mapa, favoritos, configuración general y el resultado por trayecto.
+// El cálculo está en calculo.js (obtener con red, evaluar sin red) y ajustes.js, y los textos en vista.js; aquí solo hay DOM.
+// La pantalla no calcula nada (ni porcentajes ni estados ni «cuánto falta»): lo lee del `Resultado` de cada trayecto (docs/CONTRATO.md § Plan 02).
 // Privacidad: Photon solo mientras se escribe (con pausa y cancelación), Nominatim solo con «Buscar» o Intro y con
 // «Ver su dirección»; marcar o arrastrar la chincheta no llama a ningún buscador.
-import { PREFIJO, PAGOS, PAGO_DEFECTO, POTENCIAS_MIN, POTENCIA_MIN_KW, TOMAS_MIN, TOMAS_MIN_DEFECTO, NIVELES_PARADAS, NIVEL_PARADAS_DEFECTO } from "./contrato.js";
-import { parametros } from "./motor.js";
+import { PREFIJO, CLAVE_AJUSTES, MINIMO_DEFECTO, MARGENES, MARGEN_DEFECTO, POTENCIAS_MIN, TOMAS_MIN, MAX_REDES_PREFERIDAS, MAX_REDES_ANADIDAS, MODOS_TARJETAS, PRIORIDADES } from "./contrato.js";
+import { parametros, LIMITES_RELATIVA, LIMITES_MAXIMA, RELATIVA_DEFECTO } from "./motor.js";
 import { instanteMadrid, partesMadrid } from "./meteo.js";
-import { calcularViaje, cargarDatosCarga, planificarViaje, cambiarParadaViaje, alternativasViaje } from "./calculo.js";
+import * as calculo from "./calculo.js";
+import { validarAjustes, ajustesGuardadosDe, guardadoDeAjustes, redesEfectivas, aplicarSugerencia, fijarParada, soltarParada } from "./ajustes.js";
 import { sugerir, buscar, describir, favoritos, filtrarFavoritos } from "./lugares.js";
 import { crearMapa, mostrarRuta } from "./mapa.js";
 import { MAX_POR } from "./ruta.js";
 import { navegacionDelTrayecto, urlGoogleMaps } from "./navegacion.js";
-import { CAMPOS_FORMULARIO, atajoPulsado, superaLimite, guardadoDeFormulario, leerGuardado, puntosPorDelFormulario, indiceHuecoPor, lugarDeFavorito, nombreDeFavorito } from "./formulario.js";
-import { graficoSvg } from "./grafico.js";
+import {
+  CAMPOS_VIAJE, superaLimite, guardadoDeFormulario, leerGuardado, puntosPorDelFormulario, indiceHuecoPor, lugarDeFavorito, nombreDeFavorito,
+  contadorEdiciones, retardar, cargaDe, cargaEfectiva, editarCarga, valoresDeCarga,
+  buscarRedes, tarjetasDe,
+} from "./formulario.js";
+import { graficoSvg, curvasDeResultado, rotuloParada } from "./grafico.js";
 import { CLAVE_COCHE, leerCoche, hayFicha, guardadoDeCoche, validarCoche, aplicarCoche, cocheDefecto, factorDeCoche } from "./coche.js";
 import { indexarVehiculos, datosDeGrupo, grupoDeFicha, acabadosDeGrupo, acabadoVigente, conReferenciaDeLista, textoAutonomiaReferencia, avisoBateria, textoEstadoConsumo } from "./coches.js";
 const SIN_FAVORITOS = "Todavía sin definir favoritos.";
 import {
-  textosTrayecto, tablaDetalle, definicionVeredicto, notaTiempo, lineaPeso, leerNumero, numero, numeroCorto, lineaCoche, LINEA_SIN_COCHE, textoCoche, correoCoche, NB, NOMBRE_TRAYECTO,
-  tituloTrayecto, textosPlan, textoAlternativa, PAGOS_TEXTO, PARADAS_TEXTO, AYUDA_PARADAS, NOTA_PLAN, NOTA_CENSO, NOTA_DIRECTO, AVISO_SIN_CENSO, usaCenso, notaPrecioVariable, correoCargador, TEXTO_INFORMAR,
+  textosResultado, notasDelResultado, tablaDetalle, definicionVeredicto, NOTA_TIEMPO, lineaPeso, leerNumero, numero, numeroCorto, lineaCoche, LINEA_SIN_COCHE, textoCoche, correoCoche, NB, NOMBRE_TRAYECTO,
+  textoAlternativa, correoCargador, TEXTO_INFORMAR, TEXTO_CAMBIAR, TEXTO_AUTOMATICA, TEXTO_REINTENTAR, resumenFormulario,
+  textoSoloEsteViaje, textoPotenciaOpcion, textoTomasOpcion, textoParadaDescartada, textoExigente, pct,
+  TEXTO_PRIORIDAD, TEXTO_MODO_TARJETAS, textoRedes, resumenCarga, pagoParaCorreo, textoValeEn, textoPrecioTarjeta,
 } from "./vista.js";
 
 const CLAVE_FORMULARIO = `${PREFIJO}formulario:v1`;
 const CLAVE_SIN_COCHE = `${PREFIJO}cocheSinIndicar:v1`; // true tras «Continuar» sin indicar el coche (usuario, 28-nov)
 const PAUSA_SUGERENCIAS_MS = 300;
+const PAUSA_FRANJA_MS = 280; // los campos de texto de la franja se aplican 250-300 ms después de teclear (o con Intro o al salir del campo)
 const TIEMPO_MANUAL = { T: 10, v: 0, d: 0, p: 0 };
 
 const $ = (sel, raiz = document) => raiz.querySelector(sel);
@@ -407,57 +416,91 @@ function sumarDias(fecha, dias) {
 }
 
 
-// ------------------------------------------------------------------------------------------------ resultado
+// ------------------------------------------------------------------------------------------------ el motor (adaptador)
 
-function leyenda() {
+/**
+ * LO ÚNICO que sabe de las firmas de calculo.js (docs/CONTRATO.md § Plan 02): el resto de la pantalla llama a `motor.*`. `import * as calculo` y no nombres sueltos: si el motor
+ * todavía no exporta algo, la página carga igual y `disponible` es false. Integrar = ajustar solo esta función.
+ */
+function adaptadorMotor() {
+  const c = calculo;
+  const disponible = ["obtenerViaje", "evaluarViaje", "necesitaRed", "reintentarDatos", "alternativasDeParada"].every((n) => typeof c[n] === "function");
+  return {
+    disponible,
+    /** Con red: ruta, altitud, meteo y datos de carga → `obtenido`. */
+    obtener: (entrada, deps) => c.obtenerViaje(entrada, deps),
+    /** Sin red: simula y planifica → `Evaluacion`. */
+    evaluar: (obtenido, ajustes, datosCarga, opciones) => c.evaluarViaje(obtenido, ajustes, datosCarga, opciones),
+    /** ¿Hay que volver a pedir algo? → { hay, ida, vuelta }. */
+    necesitaRed: (obtenido, cambios) => c.necesitaRed(obtenido, cambios),
+    /** Vuelve a leer solo los datos de carga (el censo) → `obtenido` nuevo. */
+    reintentar: (obtenido, leerJson) => c.reintentarDatos(obtenido, leerJson),
+    /** Los cargadores que pueden sustituir a la parada `indice` del trayecto `id`. */
+    alternativas: (obtenido, ajustes, datosCarga, id, indice) => c.alternativasDeParada(obtenido, ajustes, datosCarga, id, indice),
+    /** Los datos de carga (cargadores, curva, censo y, si el motor las trae, las tarjetas) antes del primer «Calcular»: de ahí salen las redes y las tarjetas de la pantalla. */
+    cargarDatos: (leerJson) => c.cargarDatosCarga(leerJson),
+    /** Las redes de carga de los datos y cuántos sitios tiene cada una: [{ nombre, sitios }] de más a menos (el motor; sin él, ninguna). */
+    redes: (datosCarga) => (typeof c.redesDeDatos === "function" ? c.redesDeDatos(datosCarga) : []),
+  };
+}
+
+// ------------------------------------------------------------------------------------------------ resultado (piezas sin estado)
+
+const siguienteCuadro = () => new Promise((r) => requestAnimationFrame(() => r()));
+
+/** Leyenda del gráfico: solo lo que se dibuja (con paradas, una sola curva; sin ellas, las dos). */
+function leyenda(evaluacion) {
   const rayita = (color, dash) => `<svg width="24" height="8" aria-hidden="true"><line x1="0" y1="4" x2="24" y2="4" stroke="${color}" stroke-width="3"${dash ? ` stroke-dasharray="${dash}"` : ""}/></svg>`;
+  const escenarios = new Set(evaluacion.trayectos.flatMap((r) => curvasDeResultado(r).map((c) => c.escenario)));
+  const hayParadas = evaluacion.trayectos.some((r) => r.paradas.length);
   const ul = h("ul", { class: "leyenda" });
-  ul.innerHTML = `<li>${rayita("#1B7A45")}Tiempo previsto</li>`
-    + `<li>${rayita("#C2410C", "5 3")}Con más frío y viento desfavorable (−5 °C, +10 km/h de cara)</li>`
-    + `<li><svg width="14" height="10" aria-hidden="true"><rect width="14" height="10" fill="#E4E4DE"/></svg>Altitud</li>`;
+  ul.innerHTML = (escenarios.has("previsto") ? `<li>${rayita("#1B7A45")}Tiempo previsto</li>` : "")
+    + (escenarios.has("exigente") ? `<li>${rayita("#C2410C", "5 3")}Tiempo exigente (${textoExigente().replaceAll(NB, " ")})</li>` : "")
+    + (hayParadas ? '<li><svg width="18" height="18" aria-hidden="true"><circle cx="9" cy="9" r="8" fill="#1B7A45"/></svg>Paradas de carga</li>' : "")
+    + '<li><svg width="14" height="10" aria-hidden="true"><rect width="14" height="10" fill="#E4E4DE"/></svg>Altitud</li>';
   return ul;
 }
 
-function tarjeta(t, minimo, socVuelta = null) {
-  const x = textosTrayecto(t, { minimo, socVuelta });
-  return h("article", { class: `trayecto v-${x.veredicto}`, "aria-label": x.titulo },
-    h("h3", { class: "t-titulo" }, x.titulo),
-    h("p", { class: "t-distancia" }, x.distanciaTiempo),
-    x.reparto ? h("p", { class: "t-reparto" }, x.reparto) : null,
-    h("p", { class: "pastilla" }, x.etiqueta),
-    h("p", { class: "t-principal" }, x.principal),
-    x.secundaria ? h("p", { class: "t-secundaria" }, x.secundaria) : null,
-    x.hueco ? h("p", { class: "t-hueco" }, x.hueco) : null,
-    x.explicacion ? h("p", { class: "t-explicacion" }, x.explicacion) : null,
-    x.nota ? h("p", { class: "ayuda t-nota" }, x.nota) : null,
-    x.palancas.length ? [
-      h("p", { class: "t-palancas-titulo" }, "Para llegar con más margen"),
-      h("ul", { class: "t-palancas" }, x.palancas.map((p) => h("li", {}, p))),
-    ] : null,
-    x.meteorologia ? h("p", { class: "t-desglose" }, x.meteorologia) : null,
-    x.porQue ? h("p", { class: "t-desglose" }, x.porQue) : null,
-    h("p", { class: "t-fuente" }, x.fuente));
-}
-
-function listaAvisos(viaje) {
-  const varios = viaje.trayectos.length > 1;
+/** Avisos de la ruta y la meteo de cada trayecto, los del viaje y las paradas elegidas que ya no valen (dichas una vez). */
+function listaAvisos(evaluacion, extra = []) {
+  const varios = evaluacion.trayectos.length > 1;
   const filas = [];
-  for (const t of viaje.trayectos) for (const a of t.avisos) filas.push(varios ? `${NOMBRE_TRAYECTO[t.id]}: ${a}` : a);
-  for (const a of viaje.avisos) filas.push(a);
+  for (const r of evaluacion.trayectos) for (const a of r.avisos ?? []) filas.push(varios ? `${NOMBRE_TRAYECTO[r.id]}: ${a}` : a);
+  for (const a of [...(evaluacion.avisos ?? []), ...extra]) filas.push(a);
   if (!filas.length) return null;
   return h("section", { class: "avisos", "aria-labelledby": "titulo-avisos" },
     h("h3", { id: "titulo-avisos" }, "Avisos"), h("ul", {}, filas.map((f) => h("li", {}, f))));
 }
 
-function tablaHtml(viaje) {
-  const tabla = tablaDetalle(viaje.trayectos, { minimo: viaje.entrada.minimo });
+function tablaHtml(evaluacion) {
+  const tabla = tablaDetalle(evaluacion.trayectos, evaluacion.ajustes);
+  const rango = evaluacion.trayectos.some((r) => r.tiempos.conducirLentoMin - r.tiempos.conducirMin >= 1);
   return h("section", { class: "detalle", "aria-labelledby": "titulo-detalle" },
     h("h3", { id: "titulo-detalle" }, "Detalle"),
     h("div", { class: "tabla-caja" },
       h("table", {},
         h("thead", {}, h("tr", {}, h("th", { scope: "col" }, h("span", { class: "solo-lectores" }, "Dato")), tabla.columnas.map((c) => h("th", { scope: "col" }, c)))),
         h("tbody", {}, tabla.filas.map((f) => h("tr", {}, h("th", { scope: "row" }, f.etiqueta), f.celdas.map((c, i) => h("td", { class: c.alerta ? "alerta" : "", "data-etiqueta": tabla.columnas[i] }, c.texto))))))),
-    h("div", { class: "definicion" }, [...definicionVeredicto(), notaTiempo(viaje.trayectos)].filter(Boolean).map((p) => h("p", {}, p))));
+    h("div", { class: "definicion" }, [...definicionVeredicto(evaluacion.ajustes), rango ? NOTA_TIEMPO : null].filter(Boolean).map((p) => h("p", {}, p))));
+}
+
+/** Las opciones de un selector de preferencia: [valor, texto]. */
+const opcionesSelect = (el, pares, valor) => {
+  el.replaceChildren(...pares.map(([v, t]) => h("option", { value: String(v) }, t)));
+  el.value = String(valor);
+};
+const OPCIONES = {
+  margen: () => MARGENES.map((m) => [m, `${m} %`]),
+  potenciaMin: () => POTENCIAS_MIN.map((kw) => [kw, textoPotenciaOpcion(kw).replaceAll(NB, " ")]),
+  tomasMin: () => TOMAS_MIN.map((n) => [n, textoTomasOpcion(n)]),
+};
+const NUMERICAS = new Set(["margen", "potenciaMin", "tomasMin"]);
+const leerPreferencia = (clave, texto) => (NUMERICAS.has(clave) ? Number(texto) : texto);
+
+/** La configuración general que entiende la pantalla: margen, redes preferidas (hasta 12) y tarjetas (ids). Lo demás que traiga lo guardado se descarta. */
+function generalDe(g) {
+  const lista = (x) => (Array.isArray(x) ? [...new Set(x.filter((t) => typeof t === "string" && t.trim()))] : []);
+  return { margen: MARGENES.includes(g?.margen) ? g.margen : MARGEN_DEFECTO, redesPreferidas: lista(g?.redesPreferidas).slice(0, MAX_REDES_PREFERIDAS), tarjetas: lista(g?.tarjetas) };
 }
 
 // ------------------------------------------------------------------------------------------------ aplicación
@@ -472,199 +515,46 @@ async function iniciar() {
   let P = null;
   let coche = null;           // la ficha «Mi coche» en uso: la guardada o, sin ficha, la del C-HR+ por defecto
   let sinCoche = false;       // «Continuar» sin elegir coche (usuario, 28-nov): se calcula con la ficha por defecto (el C-HR+); la línea dice LINEA_SIN_COCHE (vista.js) y el correo del cargador no lleva coche
-  let ultimaEntrada = null;
-  let viajeActual = null;
   let observador = null;
-  let mapaResultado = null;   // mapa de la ruta de la ida (con puntos intermedios, o al abrir el plan de carga)
+  let mapaDelViaje = null;    // { figura, caja, leyenda, mapa, clave }: el mapa del viaje en pantalla (se conserva entre recálculos para no volver a pedir las teselas)
+  let calculando = false;     // hay un «Calcular» con red en marcha: la franja no recalcula entonces
 
-  // ---- plan de carga (parte 2): botón, panel, «Cómo pagas», paradas con «Cambiar». Se crea aquí arriba porque el selector
-  // «Cómo pagas» se guarda y se restaura con el formulario.
-  const selectPago = h("select", { id: "pago", "aria-describedby": "ayuda-pago" },
-    PAGOS.map((p) => h("option", { value: p }, PAGOS_TEXTO[p])));
-  selectPago.value = PAGO_DEFECTO;
-  // «Potencia mínima del cargador» (usuario, 28-nov): 50 kW si no se elige otra cosa; se guarda con el formulario como «Cómo pagas»
-  const selectPotencia = h("select", { id: "potencia-min", "aria-describedby": "ayuda-potencia-min" },
-    POTENCIAS_MIN.map((kw) => h("option", { value: String(kw) }, kw === POTENCIA_MIN_KW ? `${kw} kW (todos)` : `${kw} kW o más`)));
-  selectPotencia.value = String(POTENCIA_MIN_KW);
-  // «Cargadores en el sitio» (usuario, 11-dic): 2 o más por defecto; con un solo cargador, si está ocupado o averiado no hay alternativa. Se guarda con el formulario como la potencia mínima
-  const selectTomas = h("select", { id: "tomas-min", "aria-describedby": "ayuda-tomas-min" },
-    TOMAS_MIN.map((n) => h("option", { value: String(n) }, n === 1 ? "1 o más (todos)" : `${n} o más`)));
-  selectTomas.value = String(TOMAS_MIN_DEFECTO);
-  // «Paradas» (usuario, 11-dic): cuánto pesa tener menos paradas al ELEGIR entre planes; «Equilibrado» (cada parada cuenta 20 min) por defecto. Se guarda con el formulario
-  const selectParadas = h("select", { id: "menos-paradas", "aria-describedby": "ayuda-menos-paradas" },
-    NIVELES_PARADAS.map((n) => h("option", { value: n }, PARADAS_TEXTO[n])));
-  selectParadas.value = NIVEL_PARADAS_DEFECTO;
-  const contenidoPlan = h("div", { class: "plan-contenido" });
-  // Bajo «Calculado con el tiempo previsto.»: solo cuando el plan usa estaciones del censo oficial (sin revisar)
-  const notaCenso = h("p", { class: "ayuda nota-censo", hidden: true }, NOTA_CENSO);
-  const notaDirecto = h("p", { class: "ayuda nota-censo", hidden: true }, NOTA_DIRECTO);
-  // Idem con un precio variable (Zunder) en alguna parada o en alguna alternativa ya abierta con «Cambiar»; el operador sale de los datos
-  const notaVariable = h("p", { class: "ayuda nota-censo", hidden: true });
-  let alternativasVistas = []; // las alternativas listadas desde el último pintado del plan
-  function pintarNotaVariable() {
-    const paradas = estadoPlan && viajeActual ? viajeActual.trayectos.flatMap((t) => estadoPlan[t.id]?.paradas ?? []) : [];
-    const nota = notaPrecioVariable([...paradas, ...alternativasVistas]);
-    notaVariable.textContent = nota ?? "";
-    notaVariable.hidden = nota === null;
-  }
-  // «Contar cómo funciona este cargador»: abre el correo con los datos del cargador (y nada del viaje)
-  // (con el nombre del coche y su potencia máxima de carga de «Mi coche» en la línea «modelo de coche»; nada más del usuario)
-  const enlaceInforme = (cargador, precio, aprox, franja, rango) => h("a", { class: "informar", href: correoCargador({ cargador, precio, pago: estadoPlan?.pago ?? selectPago.value, franja, rango, aprox, coche: sinCoche ? undefined : coche }), rel: "noopener" }, TEXTO_INFORMAR);
-  const panelPlan = h("div", { id: "panel-plan", class: "plan-panel", hidden: true },
-    h("div", { class: "campo campo-pago" },
-      h("label", { for: "pago" }, "Cómo pagas"), selectPago,
-      h("p", { class: "ayuda", id: "ayuda-pago" }, "Con cada forma solo valen los cargadores con precio para ella.")),
-    h("div", { class: "campo campo-pago" },
-      h("label", { for: "potencia-min" }, "Potencia mínima del cargador"), selectPotencia,
-      h("p", { class: "ayuda", id: "ayuda-potencia-min" }, "Solo se proponen cargadores de al menos esta potencia. Por encima de la carga rápida máxima de tu coche no cargas más rápido, y hay menos donde elegir.")),
-    h("div", { class: "campo campo-pago" },
-      h("label", { for: "tomas-min" }, "Cargadores en el sitio"), selectTomas,
-      h("p", { class: "ayuda", id: "ayuda-tomas-min" }, "Un sitio con un solo cargador te deja sin alternativa si está ocupado o averiado.")),
-    h("div", { class: "campo campo-pago" },
-      h("label", { for: "menos-paradas" }, "Paradas"), selectParadas,
-      h("p", { class: "ayuda", id: "ayuda-menos-paradas" }, AYUDA_PARADAS)),
-    contenidoPlan,
-    h("p", { class: "ayuda nota-plan" }, NOTA_PLAN),
-    notaCenso, notaDirecto, notaVariable);
-  const botonPlan = h("button", { type: "button", class: "boton-oscuro", "aria-expanded": "false", "aria-controls": "panel-plan", onclick: () => alternarPlan() }, "Planificar la carga");
-  const zonaPlan = h("section", { class: "plan", "aria-label": "Planificar la carga" }, botonPlan, panelPlan);
-  let estadoPlan = null;      // { pago, potenciaMin, tomasMin, menosParadas, ida, vuelta } de planificarViaje
-  let datosCarga = null;      // promesa de { cargadores, curva }
-  let mapaIdaActual = null;   // el mapa de la ida del resultado actual (o null si no lo hay)
+  const motor = adaptadorMotor();
+  const edicion = contadorEdiciones(); // cada edición abre un número y solo se pinta el resultado de la última
 
-  function reiniciarPlan() {
-    estadoPlan = null;
-    panelPlan.hidden = true;
-    botonPlan.textContent = "Planificar la carga";
-    botonPlan.setAttribute("aria-expanded", "false");
-    contenidoPlan.replaceChildren();
-    notaCenso.hidden = true;
-    notaDirecto.hidden = true;
-    alternativasVistas = [];
-    notaVariable.hidden = true;
-  }
+  // ---- configuración general (Plan 02): margen, redes preferidas y tarjetas. Se lee y se migra ANTES de cualquier guardado del formulario: la migración mira lo que el
+  // formulario y los ajustes guardaron de antes (potencia, cargadores en el sitio, paradas, forma de pago) y el primer `guardarFormulario()` de la página nueva ya no lo escribe.
+  const migracion = ajustesGuardadosDe(leerAlmacen(CLAVE_AJUSTES), leerAlmacen(CLAVE_FORMULARIO));
+  let general = generalDe(migracion.general);   // { margen, redesPreferidas, tarjetas }
+  // lo del bloque «Carga» del viaje: lo de la última vez; cada viaje empieza con ello (el motor lo guarda junto a la configuración general)
+  let carga = cargaDe(migracion.carga);         // { potenciaMin, tomasMin, prioridad, redesAnadidas, redesQuitadas, modoTarjetas }
+  const guardarGeneral = () => escribirAlmacen(CLAVE_AJUSTES, guardadoDeAjustes(general, carga));
+  const guardarCarga = guardarGeneral;
+  if (migracion.escribir) escribirAlmacen(CLAVE_AJUSTES, migracion.guardado);
+  // los datos de carga (redes y catálogo de tarjetas) se leen al abrir la página: hacen falta antes del primer «Calcular»
+  let datosCarga = null;
+  let redes = [];                                // [{ nombre, sitios }] de más a menos sitios
+  let catalogo = [];                             // tarjetas de datos/tarjetas.json
+  let estadoDatos = "cargando";                  // "cargando" | "listo" | "fallo"
+
+  // El viaje en pantalla: { entrada, obtenido (con red), viaje (ajustes.viaje), solo (ajustes.soloEsteViaje), evaluacion, fechas, snapshot, descartes }
+  let viaje = null;
 
   const leerJson = async (ruta) => {
     const r = await fetch(ruta, { cache: "no-cache" }); // los datos cambian entre versiones: siempre se pregunta al servidor si hay otros
     if (!r.ok) throw new Error(String(r.status));
     return r.json();
   };
-  async function datosDelPlan() {
-    datosCarga ??= cargarDatosCarga(leerJson).catch((e) => { datosCarga = null; throw e; });
-    // la batería de «Mi coche» y su potencia máxima de carga se aplican aquí, al usarlos: lo que guarda la promesa son solo los datos
-    return { ...(await datosCarga), P: aplicarCoche(P, coche), cargaMaxKw: coche.cargaMaxKw };
-  }
 
-  async function alternarPlan() {
-    if (!panelPlan.hidden) { reiniciarPlan(); dibujarMapaIda(); return; }
-    panelPlan.hidden = false;
-    botonPlan.textContent = "Ocultar la planificación";
-    botonPlan.setAttribute("aria-expanded", "true");
-    await calcularPlan();
-  }
-
-  async function calcularPlan() {
-    const viaje = viajeActual;
-    if (!viaje) return;
-    contenidoPlan.replaceChildren(h("p", { class: "ayuda" }, "Calculando las paradas…"));
-    try {
-      const datos = await datosDelPlan();
-      if (viaje !== viajeActual || panelPlan.hidden) return;
-      estadoPlan = planificarViaje(viaje, datos, { pago: selectPago.value, potenciaMin: Number(selectPotencia.value), tomasMin: Number(selectTomas.value), menosParadas: selectParadas.value });
-      pintarPlan();
-    } catch (e) {
-      if (viaje !== viajeActual) return;
-      estadoPlan = null;
-      contenidoPlan.replaceChildren(h("p", { class: "plan-mensaje", role: "alert" }, e?.mensaje ?? "No se ha podido planificar la carga."),
-        h("button", { type: "button", class: "boton", onclick: () => calcularPlan() }, "Reintentar"));
-    }
-  }
-
-  async function cambiarDe(t, i, idNuevo) {
-    const nuevo = cambiarParadaViaje(viajeActual, estadoPlan, t.id, i, idNuevo, await datosDelPlan());
-    if (!nuevo) return;
-    estadoPlan = nuevo;
-    pintarPlan();
-    $(`#cambiar-${t.id}-${i}`)?.focus();
-  }
-
-  async function alternar(t, i, boton, caja) {
-    const abierta = boton.getAttribute("aria-expanded") === "true";
-    boton.setAttribute("aria-expanded", String(!abierta));
-    caja.hidden = abierta;
-    if (abierta || caja.dataset.listo) return;
-    caja.dataset.listo = "1";
-    const alts = alternativasViaje(viajeActual, estadoPlan, t.id, i, await datosDelPlan());
-    alternativasVistas.push(...alts);
-    pintarNotaVariable();
-    caja.replaceChildren(...(alts.length
-      ? [h("p", { class: "ayuda" }, "Otro cargador para esta parada:"),
-        h("ul", { class: "alternativas" }, alts.map((a) => h("li", {}, h("button", { type: "button", class: "alternativa", onclick: () => cambiarDe(t, i, a.id) }, textoAlternativa(a)), enlaceInforme(a.cargador, a.precio, a.precioAprox, a.precioFranja, a.precioRango))))]
-      : [h("p", { class: "ayuda" }, "No hay otro cargador rápido que sirva para esta parada.")]));
-  }
-
-  // «Abrir en Google Maps»: un botón por tramo (hasta 3 paradas por enlace en el móvil); el enlace se construye SOLO al pulsar, nunca antes (privacidad: el recorrido no sale hasta entonces)
-  function botonesMapa(t, plan) {
-    if (!plan || plan.sinPlan) return null;
-    const tramos = navegacionDelTrayecto(t, plan);
-    return h("div", { class: "navegacion" }, tramos.map((tramo) => h("button", {
-      type: "button", class: "boton boton-mapa",
-      onclick: () => { window.open(urlGoogleMaps(tramo), "_blank", "noopener"); },
-    }, tramo.texto)));
-  }
-
-  function pintarPlan() {
-    if (!estadoPlan || !viajeActual) return;
-    notaCenso.hidden = !viajeActual.trayectos.some((t) => usaCenso(estadoPlan[t.id]));
-    notaDirecto.hidden = estadoPlan.pago !== "directo";
-    alternativasVistas = []; // las cajas de alternativas se rehacen con cada pintado
-    pintarNotaVariable();
-    contenidoPlan.replaceChildren(...(estadoPlan.sinCenso ? [h("p", { class: "ayuda plan-aviso" }, AVISO_SIN_CENSO)] : []), ...viajeActual.trayectos.map((t) => {
-      const x = textosPlan(estadoPlan[t.id], { pago: estadoPlan.pago, id: t.id, kmTotal: t.km, potenciaMin: estadoPlan.potenciaMin, tomasMin: estadoPlan.tomasMin });
-      return h("section", { class: "plan-trayecto", "aria-label": tituloTrayecto(t) },
-        h("h4", {}, tituloTrayecto(t)),
-        x.mensaje ? h("p", { class: "plan-mensaje" }, x.mensaje) : null,
-        x.vacio ? h("p", { class: "plan-vacio" }, x.vacio) : null,
-        x.paradas.length ? h("ol", { class: "paradas" }, x.paradas.map((p, i) => {
-          const caja = h("div", { class: "alternativas-caja", id: `alt-${t.id}-${i}`, hidden: true });
-          const boton = h("button", {
-            type: "button", class: "boton", id: `cambiar-${t.id}-${i}`, "aria-expanded": "false", "aria-controls": `alt-${t.id}-${i}`,
-            onclick: () => alternar(t, i, boton, caja),
-          }, "Cambiar");
-          return h("li", { class: "parada" },
-            h("div", { class: "parada-fila" },
-              h("p", { class: "parada-texto" }, p.prefijo, h("strong", {}, p.nombre), ` (${p.operador}) · ${p.detalle}`), boton),
-            enlaceInforme(estadoPlan[t.id].paradas[i].cargador, estadoPlan[t.id].paradas[i].precio, estadoPlan[t.id].paradas[i].precioAprox, estadoPlan[t.id].paradas[i].precioFranja, estadoPlan[t.id].paradas[i].precioRango),
-            caja);
-        })) : null,
-        x.totales ? h("p", { class: "plan-totales" }, x.totales) : null,
-        botonesMapa(t, estadoPlan[t.id]));
-    }));
-    dibujarMapaIda();
-  }
-
-  // Marcadores P1, P2… de las paradas de la ida sobre el mapa de la ruta de la ida (se crea aquí si no había puntos intermedios)
-  function dibujarMapaIda() {
-    const ida = viajeActual?.trayectos[0];
-    if (!ida) return;
-    const paradas = estadoPlan?.ida?.paradas ?? [];
-    if (!mapaResultado) {
-      if (!paradas.length) return;
-      mapaIdaActual = mapaDeLaIda(ida, { siempre: true });
-      zonaPlan.after(mapaIdaActual.elemento);
-      try { mapaResultado = crearMapa(mapaIdaActual.caja, { interactivo: false }); } catch (e) {
-        console.error(e);
-        mapaIdaActual.caja.replaceChildren(h("p", { class: "ayuda" }, "No se ha podido dibujar el mapa."));
-        return;
-      }
-    }
-    const marcas = paradas.map((p, i) => ({ lat: p.cargador.lat, lon: p.cargador.lon, texto: `P${i + 1}`, titulo: p.cargador.nombre, clase: "parada" }));
-    try {
-      mostrarRuta(mapaResultado, ida.puntos, { marcadores: [...mapaIdaActual.marcas, ...marcas] });
-      requestAnimationFrame(() => mapaResultado?.mapa.invalidateSize());
-    } catch (e) { console.error(e); }
-    mapaIdaActual.leyenda.textContent = [...mapaIdaActual.marcas, ...marcas].map((m) => `${m.texto} ${m.titulo}`).join(" · ");
-  }
+  /** Los tres niveles de ajustes del viaje en pantalla (`general` lleva el coche de «Mi coche»; sus redes preferidas, solo las que siguen en los datos: lo que ve la pantalla es lo que filtra el motor). */
+  const datosDelCoche = () => ({ P: aplicarCoche(P, coche), factorConsumo: coche ? factorDeCoche(coche, P) : 1, cargaMaxKw: coche?.cargaMaxKw ?? null, consumoRef: coche?.consumoRef ?? null, nombre: sinCoche ? null : coche?.nombre ?? null });
+  const ajustesCompletos = (v = viaje) => {
+    const viajeCarga = { ...v.viaje, ...valoresDeCarga(carga, { hayTarjetas: tarjetasDelUsuario().length > 0 }) };
+    const solo = v.solo?.redesAnadidas === undefined ? v.solo : { ...v.solo, redesAnadidas: anadidasVigentes(v.solo.redesAnadidas) };
+    return { general: { ...general, redesPreferidas: preferidasVigentes(), coche: datosDelCoche() }, viaje: { ...viajeCarga, redesAnadidas: anadidasVigentes(viajeCarga.redesAnadidas) }, soloEsteViaje: solo };
+  };
+  /** Las tarjetas del usuario que existen en el catálogo (mientras los datos cargan, las guardadas tal cual; sin catálogo, ninguna). */
+  const tarjetasDelUsuario = () => (estadoDatos === "cargando" ? general.tarjetas : general.tarjetas.filter((id) => catalogo.some((t) => t.id === id)));
 
   // ---- lugares
   let guardarPendiente = null;
@@ -911,6 +801,7 @@ async function iniciar() {
     lineaCocheEl.hidden = abierta || !puedeCalcular();
     cancelarCoche.hidden = !puedeCalcular();
     continuarCoche.hidden = puedeCalcular() || estadoFicha !== "lista";
+    $("#preferencias").hidden = !puedeCalcular(); // la primera visita pide solo el coche; margen y preferencias (con sus valores por defecto ya activos) van plegados debajo
     cambiarCoche.setAttribute("aria-expanded", String(abierta));
     if (!abierta && coche) $("#coche-texto").textContent = sinCoche ? LINEA_SIN_COCHE : lineaCoche(coche).replaceAll(NB, " ");
   }
@@ -1036,31 +927,17 @@ async function iniciar() {
     const viejo = leerAlmacen(CLAVE_FORMULARIO);
     if (viejo?.valores && "factor" in viejo.valores) { delete viejo.valores.factor; escribirAlmacen(CLAVE_FORMULARIO, viejo); }
     // con otro coche, un resultado ya calculado (y su plan de carga) deja de valer
-    if (cambio || veniaSinCoche) descartarResultado();
+    if (cambio || veniaSinCoche) reevaluar();
     ponerFicha(coche);
     mostrarFicha(false);
     cambiarCoche.focus();
   });
 
-  // Quita el resultado en pantalla (viaje, plan de carga y mapa): se calculó con otro coche
-  function descartarResultado() {
-    viajeActual = null;
-    ultimaEntrada = null;
-    observador?.disconnect();
-    soltarMapaResultado();
-    reiniciarPlan();
-    contenido.replaceChildren();
-  }
 
   // ---- formulario: valores por defecto y guardado
-  const campos = CAMPOS_FORMULARIO;
-  // «pago» («Cómo pagas») es el selector del panel del plan de carga:
-  // vive fuera del formulario y no siempre está en el documento, así que se lee y se pone por su referencia (igual «potencia-min», «tomas-min» y «menos-paradas»).
-  const fuera = { pago: selectPago, "potencia-min": selectPotencia, "tomas-min": selectTomas, "menos-paradas": selectParadas };
-  const val = (id) => (fuera[id] ? fuera[id].value : $(`#${id}`).value);
-  const poner = (id, v) => {
-    if (fuera[id]) fuera[id].value = v; else $(`#${id}`).value = v;
-  };
+  const campos = CAMPOS_VIAJE; // sin las cuatro preferencias de carga de antes: son de la configuración general
+  const val = (id) => $(`#${id}`).value;
+  const poner = (id, v) => { $(`#${id}`).value = v; };
 
   const minFecha = hoy();
   for (const id of ["salida-fecha", "vuelta-fecha"]) $(`#${id}`).min = minFecha;
@@ -1069,9 +946,11 @@ async function iniciar() {
   poner("vuelta-fecha", sumarDias(minFecha, 1));
   poner("vuelta-hora", "17:00");
 
+  // Con «Solo ida» no hay fecha ni hora de vuelta ni «Salgo de vuelta con». Con un viaje en pantalla, lo que cuenta es el del último «Calcular»
+  const conVuelta = () => (viaje ? viaje.entrada.idaYVuelta : $("#tr-idavuelta").checked);
   function actualizarTrayecto() {
-    const conVuelta = $("#tr-idavuelta").checked;
-    $("#grupo-vuelta").hidden = !conVuelta;
+    $("#grupo-vuelta-fecha").hidden = !$("#tr-idavuelta").checked;
+    $("#grupo-vuelta").hidden = !conVuelta();
   }
 
   function guardarFormulario() {
@@ -1083,31 +962,34 @@ async function iniciar() {
     }));
   }
 
-  function restaurarFormulario() {
-    const g = leerGuardado(leerAlmacen(CLAVE_FORMULARIO), { campos, minFecha });
+  /** Pone en el formulario lo guardado (al abrir la página y, con «Cancelar», lo del último «Calcular»). `soloViaje`: solo lo que esconde el formulario plegado. */
+  function restaurarFormulario(g, { soloViaje = false } = {}) {
     if (!g) return;
     if (g.origen) origen.restaurar(g.origen);
     if (g.destino) destino.restaurar(g.destino);
+    while (camposPor.length) { const c = camposPor.pop(); c.lugar.destruir(); c.caja.remove(); }
     for (const l of g.por) anadirPor(l);
+    rotularPor();
     $("#tr-idavuelta").checked = g.idaYVuelta;
     $("#tr-ida").checked = !g.idaYVuelta;
     // una fecha ya pasada no se restaura (lo filtra leerGuardado): se queda la de mañana
-    for (const [id, valor] of Object.entries(g.valores)) poner(id, valor);
+    const ids = soloViaje ? ["salida-fecha", "vuelta-fecha", "ocupantes", "equipaje"] : Object.keys(g.valores);
+    for (const id of ids) if (g.valores[id] !== undefined) poner(id, g.valores[id]);
+    // un valor a medias guardado mientras se tecleaba (p. ej. «1» al borrar cifras de la velocidad) no se recupera: vuelve el de fábrica
+    const fuera = (id, [min, max]) => { const x = leerNumero(val(id)); return x !== null && (Number.isNaN(x) || x < min || x > max); };
+    if (val("velocidad-relativa") === "" || fuera("velocidad-relativa", LIMITES_RELATIVA)) poner("velocidad-relativa", String(RELATIVA_DEFECTO));
+    if (fuera("velocidad-maxima", LIMITES_MAXIMA)) poner("velocidad-maxima", "");
     if (val("vuelta-fecha") < val("salida-fecha")) poner("vuelta-fecha", val("salida-fecha"));
   }
-  restaurarFormulario();
+  restaurarFormulario(leerGuardado(leerAlmacen(CLAVE_FORMULARIO), { campos, minFecha }));
   actualizarTrayecto();
 
-  // Velocidad relativa: el atajo de 90, 100 o 110 % se ve pulsado (aria-pressed) cuando el campo vale eso; el aviso, cuando el ajuste supera el límite (más de 100 %)
+  // ---- velocidad: el campo «Velocidad» de la franja; el aviso, cuando el valor supera el límite. Una sugerencia «solo este viaje» (p. ej. «Ir al 90 %») se ve en el campo
+  const campoVelocidad = $("#velocidad-relativa");
   function actualizarVelocidad() {
-    const pulsado = atajoPulsado(val("velocidad-relativa"));
-    for (const b of formulario.querySelectorAll(".atajo")) b.setAttribute("aria-pressed", String(pulsado === Number(b.dataset.velocidad)));
-    $("#aviso-velocidad").hidden = !superaLimite(val("velocidad-relativa"));
-  }
-  actualizarVelocidad();
-  // Un atajo pone su valor en el campo y avisa como si se hubiera escrito (se guarda y se actualizan los atajos)
-  for (const b of formulario.querySelectorAll(".atajo")) {
-    b.addEventListener("click", () => { poner("velocidad-relativa", b.dataset.velocidad); $("#velocidad-relativa").dispatchEvent(new Event("input", { bubbles: true })); });
+    const solo = viaje?.solo.velocidadRelativa;
+    if (solo !== undefined && document.activeElement !== campoVelocidad && leerNumero(campoVelocidad.value) !== solo) campoVelocidad.value = numeroCorto(solo);
+    $("#aviso-velocidad").hidden = !superaLimite(campoVelocidad.value);
   }
 
   function actualizarPeso() {
@@ -1127,24 +1009,262 @@ async function iniciar() {
   }
   actualizarPeso();
 
-  formulario.addEventListener("input", () => { programarGuardado(); actualizarVelocidad(); });
-  formulario.addEventListener("change", () => { actualizarVelocidad(); guardarFormulario(); });
-  for (const id of ["ocupantes", "equipaje"]) $(`#${id}`).addEventListener("input", actualizarPeso);
-  // Cambiar la forma de pago se guarda con el formulario y recalcula el plan desde cero (las paradas cambiadas a mano no valen con otro pago)
-  selectPago.addEventListener("change", () => { guardarFormulario(); if (!panelPlan.hidden && viajeActual) calcularPlan(); });
-  // La potencia mínima, igual: otro conjunto de cargadores, plan desde cero
-  selectPotencia.addEventListener("change", () => { guardarFormulario(); if (!panelPlan.hidden && viajeActual) calcularPlan(); });
-  // Los cargadores en el sitio, igual
-  selectTomas.addEventListener("change", () => { guardarFormulario(); if (!panelPlan.hidden && viajeActual) calcularPlan(); });
-  // Las paradas, igual: otra preferencia al elegir, plan desde cero
-  selectParadas.addEventListener("change", () => { guardarFormulario(); if (!panelPlan.hidden && viajeActual) calcularPlan(); });
-  for (const r of formulario.querySelectorAll('input[name="trayecto"]')) r.addEventListener("change", () => { actualizarTrayecto(); guardarFormulario(); });
+  // ---- configuración general (margen, redes preferidas, tarjetas) y bloque «Carga» del viaje
+  const pref = { margen: $("#pref-margen") };
+  opcionesSelect(pref.margen, OPCIONES.margen(), general.margen);
+  const selCarga = { potenciaMin: $("#carga-potencia"), tomasMin: $("#carga-tomas") };
+  for (const [k, el] of Object.entries(selCarga)) opcionesSelect(el, OPCIONES[k](), carga[k]);
 
-  // ---- errores del formulario y estados
+  const cargaDelViaje = () => cargaEfectiva(carga, viaje?.solo ?? {});
+  /** Las redes preferidas que existen en los datos, de más a menos sitios (con los datos sin cargar, las guardadas tal cual). */
+  const preferidasVigentes = () => (redes.length ? redes.filter((r) => general.redesPreferidas.includes(r.nombre)).map((r) => r.nombre) : general.redesPreferidas);
+  /** Las redes añadidas solo para un viaje que siguen existiendo en los datos (como las preferidas: una red que un censo nuevo renombró deja de contar, pero lo guardado se conserva). Con los datos sin cargar, tal cual. */
+  const anadidasVigentes = (lista) => (redes.length ? (lista ?? []).filter((n) => redes.some((r) => r.nombre === n)) : (lista ?? []));
+  const sitiosDe = (nombre) => redes.find((r) => r.nombre === nombre)?.sitios;
+  const textoSitios = (n) => (Number.isFinite(n) ? `${numero(n)} ${n === 1 ? "sitio" : "sitios"}` : "");
+  /** Las redes del viaje en pantalla (o del próximo): las preferidas menos las quitadas, más las añadidas. Vacía = todas. */
+  const redesDelViaje = () => { const c = cargaDelViaje(); return redesEfectivas(preferidasVigentes(), anadidasVigentes(c.redesAnadidas), c.redesQuitadas); };
+  const hayTarjetas = () => tarjetasDelUsuario().length > 0;
+
+  /** Una casilla con su nombre y, debajo, lo que se sepa de ella (discreto). */
+  const marca = ({ id, nombre, detalle, extra, marcada, alCambiar, dato }) => h("label", { class: "marca", for: id },
+    h("input", { type: "checkbox", id, checked: marcada, "data-dato": dato, onchange: alCambiar }),
+    h("span", { class: "marca-texto" }, h("span", { class: "marca-nombre" }, nombre), detalle ? h("small", { class: "marca-detalle" }, detalle) : null, extra ?? null));
+  const fechaCorta = (f) => (/^\d{4}-\d{2}-\d{2}$/.test(String(f)) ? String(f).split("-").reverse().join("/") : String(f ?? ""));
+  const TIPO_TARJETA = { red: "De una red", itinerancia: "De itinerancia" };
+  /** Lo que se sabe de una tarjeta, discreto y debajo de su nombre: dónde vale, su precio (o «no publicado»), una nota si la hay y la fuente con su fecha (con enlace si es una dirección). */
+  function fuenteTarjeta(t) {
+    const fuente = String(t.fuente ?? "");
+    const enlace = /^https?:\/\//.test(fuente) ? (() => { try { return h("a", { href: fuente, target: "_blank", rel: "noopener" }, new globalThis.URL(fuente).hostname.replace(/^www\./, "")); } catch { return fuente; } })() : fuente;
+    return [
+      h("small", { class: "marca-detalle marca-vale" }, textoValeEn(t)),
+      h("small", { class: "marca-detalle marca-precio" }, textoPrecioTarjeta(t)),
+      typeof t.nota === "string" && t.nota ? h("small", { class: "marca-detalle marca-nota" }, t.nota) : null,
+      t.fuente || t.fecha ? h("small", { class: "marca-fuente" }, "Fuente: ", enlace || null, t.fecha ? `${fuente ? ", " : ""}${fechaCorta(t.fecha)}` : "") : null,
+    ];
+  }
+
+  /** Configuración general: el margen, las 12 redes mayores (con sus sitios) y el catálogo de tarjetas; y la línea de resumen. */
+  function pintarGeneral() {
+    pref.margen.value = String(general.margen);
+    const top = redes.slice(0, MAX_REDES_PREFERIDAS);
+    const estado = $("#pref-redes-estado");
+    estado.hidden = top.length > 0;
+    estado.textContent = estadoDatos === "cargando" ? "Cargando las redes…" : "No se han podido cargar las redes de carga. Recarga la página.";
+    $("#pref-redes").replaceChildren(...top.map((r, i) => marca({
+      id: `pref-red-${i}`, nombre: r.nombre, detalle: textoSitios(r.sitios), dato: r.nombre, marcada: general.redesPreferidas.includes(r.nombre), alCambiar: alCambiarRedesPreferidas,
+    })));
+    $("#pref-tarjetas-grupo").hidden = catalogo.length === 0;
+    $("#pref-tarjetas").replaceChildren(...catalogo.map((t, i) => marca({
+      id: `pref-tarjeta-${i}`, nombre: t.nombre, detalle: TIPO_TARJETA[t.tipo] ?? "", extra: fuenteTarjeta(t), dato: t.id, marcada: general.tarjetas.includes(t.id), alCambiar: alCambiarTarjetas,
+    })));
+    pintarResumenGeneral();
+  }
+  function pintarResumenGeneral() {
+    const nRedes = preferidasVigentes().length;
+    const partes = [`${general.margen} %`, nRedes ? `${nRedes} ${nRedes === 1 ? "red preferida" : "redes preferidas"}` : "todas las redes"];
+    if (catalogo.length) partes.push(hayTarjetas() ? `${tarjetasDelUsuario().length} ${tarjetasDelUsuario().length === 1 ? "tarjeta" : "tarjetas"}` : "sin tarjetas");
+    $("#preferencias-resumen").textContent = partes.join(" · ");
+    $("#pref-tarjetas-vacio").hidden = hayTarjetas();
+  }
+  const marcadas = (selector) => [...$(selector).querySelectorAll('input[type="checkbox"]')].filter((i) => i.checked).map((i) => i.dataset.dato);
+  /** Cambiar la configuración general con un viaje en pantalla lo recalcula sin red (nada se descarta). */
+  function cambioGeneral() {
+    guardarGeneral();
+    pintarResumenGeneral();
+    sincronizarFranja();
+    reevaluar();
+  }
+  function alCambiarRedesPreferidas() {
+    general = { ...general, redesPreferidas: marcadas("#pref-redes") };
+    // lo desmarcado «solo para un viaje» de una red que ya no es preferida no tiene sentido: se quita
+    carga = { ...carga, redesQuitadas: carga.redesQuitadas.filter((n) => general.redesPreferidas.includes(n)) };
+    guardarCarga();
+    cambioGeneral();
+  }
+  function alCambiarTarjetas() {
+    general = { ...general, tarjetas: marcadas("#pref-tarjetas") };
+    cambioGeneral();
+  }
+  pref.margen.addEventListener("change", () => { general = { ...general, margen: leerPreferencia("margen", pref.margen.value) }; cambioGeneral(); });
+
+  // ---- el bloque «Carga»: lo que el usuario cambia vale para este viaje y para los siguientes; lo que una sugerencia o «Ver» cambió solo para este viaje se superpone hasta el próximo «Calcular»
+  /** Un cambio del usuario en «Carga»: pasa a lo guardado, suelta de «solo este viaje» lo que ese control tenía encima y, con un viaje en pantalla, lo recalcula sin red. */
+  function cambiarCarga(cambios) {
+    const r = editarCarga(carga, viaje?.solo ?? {}, cambios);
+    carga = r.base;
+    if (viaje) viaje.solo = r.solo;
+    guardarCarga();
+    sincronizarFranja();
+    if (viaje) reevaluar();
+  }
+  function opcionesRadio(caja, nombre, textos, claves, alElegir) {
+    caja.replaceChildren(...claves.map((clave) => h("label", { class: "opcion opcion-ayuda" },
+      h("input", { type: "radio", name: nombre, value: clave, onchange: () => alElegir(clave) }),
+      h("span", { class: "opcion-texto" }, h("span", {}, textos[clave].etiqueta), h("small", { class: "opcion-ayuda-texto" }, textos[clave].ayuda)))));
+  }
+  const marcarRadio = (caja, valor) => { for (const i of caja.querySelectorAll("input")) i.checked = i.value === valor; };
+  opcionesRadio($("#opciones-prioridad"), "carga-prioridad", TEXTO_PRIORIDAD, PRIORIDADES, (p) => cambiarCarga({ prioridad: p }));
+  opcionesRadio($("#opciones-tarjetas"), "carga-tarjetas", TEXTO_MODO_TARJETAS, MODOS_TARJETAS, (m) => cambiarCarga({ modoTarjetas: m }));
+  for (const [k, el] of Object.entries(selCarga)) el.addEventListener("change", () => cambiarCarga({ [k]: leerPreferencia(k, el.value) }));
+
+  function cambiarRedes({ quitadas, anadidas }) {
+    const ef = cargaDelViaje();
+    cambiarCarga({ redesQuitadas: quitadas ?? ef.redesQuitadas, redesAnadidas: anadidas ?? ef.redesAnadidas });
+  }
+  const cajaAnadir = $("#anadir-red-caja");
+  const botonAnadir = $("#anadir-red");
+  const campoBuscar = $("#buscar-red");
+  const resultadosRed = $("#resultados-red");
+  function cerrarBusqueda() {
+    cajaAnadir.hidden = true;
+    botonAnadir.setAttribute("aria-expanded", "false");
+    campoBuscar.value = "";
+  }
+  function pintarBusqueda() {
+    const vigentes = anadidasVigentes(cargaDelViaje().redesAnadidas);
+    const llenas = vigentes.length >= MAX_REDES_ANADIDAS;
+    $("#ayuda-buscar-red").textContent = llenas ? `Ya hay ${MAX_REDES_ANADIDAS} redes añadidas: quita una para añadir otra.` : `Hasta ${MAX_REDES_ANADIDAS} redes más (llevas ${vigentes.length}).`;
+    const hallados = llenas ? [] : buscarRedes(redes, campoBuscar.value, { excluir: [...vigentes, ...preferidasVigentes()] });
+    resultadosRed.hidden = llenas;
+    resultadosRed.replaceChildren(...(hallados.length
+      ? hallados.map((r) => h("li", {}, h("button", { type: "button", class: "red-resultado", onclick: () => anadirRed(r.nombre) }, h("span", { class: "nombre" }, r.nombre), h("small", { class: "detalle" }, textoSitios(r.sitios)))))
+      : [h("li", { class: "pista" }, campoBuscar.value.trim() ? "Ninguna red coincide." : "No hay más redes que añadir.")]));
+  }
+  function anadirRed(nombre) {
+    const ef = cargaDelViaje();
+    if (anadidasVigentes(ef.redesAnadidas).length >= MAX_REDES_ANADIDAS || ef.redesAnadidas.includes(nombre)) return;
+    cambiarRedes({ anadidas: [...ef.redesAnadidas, nombre] });
+    campoBuscar.value = "";
+    if (anadidasVigentes(cargaDelViaje().redesAnadidas).length >= MAX_REDES_ANADIDAS) { cerrarBusqueda(); botonAnadir.focus(); } else { pintarBusqueda(); campoBuscar.focus(); }
+  }
+  function quitarRed(nombre) {
+    cambiarRedes({ anadidas: cargaDelViaje().redesAnadidas.filter((n) => n !== nombre) });
+    botonAnadir.focus();
+  }
+  botonAnadir.addEventListener("click", () => {
+    const abrir = cajaAnadir.hidden;
+    if (!abrir) { cerrarBusqueda(); return; }
+    cajaAnadir.hidden = false;
+    botonAnadir.setAttribute("aria-expanded", "true");
+    pintarBusqueda();
+    campoBuscar.focus();
+  });
+  campoBuscar.addEventListener("input", pintarBusqueda);
+  campoBuscar.addEventListener("keydown", (ev) => {
+    if (ev.key === "Escape") { cerrarBusqueda(); botonAnadir.focus(); }
+    if (ev.key === "Enter") { ev.preventDefault(); resultadosRed.querySelector("button")?.click(); }
+  });
+
+  /** Pone en el bloque «Carga» lo que vale ahora: lo guardado con lo de «solo este viaje» por encima. */
+  function pintarCarga() {
+    const ef = cargaDelViaje();
+    const foco = document.activeElement?.id;
+    const preferidas = preferidasVigentes();
+    $("#redes-preferidas").replaceChildren(...preferidas.map((nombre, i) => marca({
+      id: `carga-red-${i}`, nombre, detalle: textoSitios(sitiosDe(nombre)), dato: nombre, marcada: !ef.redesQuitadas.includes(nombre),
+      alCambiar: () => {
+        const quitadas = new Set(cargaDelViaje().redesQuitadas);
+        for (const i of $("#redes-preferidas").querySelectorAll("input")) { if (i.checked) quitadas.delete(i.dataset.dato); else quitadas.add(i.dataset.dato); }
+        cambiarRedes({ quitadas: [...quitadas] });
+      },
+    })));
+    $("#redes-anadidas").replaceChildren(...anadidasVigentes(ef.redesAnadidas).map((nombre) => h("li", { class: "chip" }, nombre,
+      h("button", { type: "button", class: "chip-quitar", "aria-label": `Quitar la red ${nombre}`, onclick: () => quitarRed(nombre) }, "×"))));
+    $("#redes-texto").textContent = textoRedes(redesDelViaje());
+    botonAnadir.disabled = redes.length === 0;
+    if (!cajaAnadir.hidden) pintarBusqueda();
+    for (const [k, el] of Object.entries(selCarga)) el.value = String(ef[k]);
+    marcarRadio($("#opciones-prioridad"), ef.prioridad);
+    $("#grupo-tarjetas").hidden = !hayTarjetas();
+    marcarRadio($("#opciones-tarjetas"), ef.modoTarjetas);
+    if (foco && document.activeElement?.id !== foco) document.getElementById(foco)?.focus();
+  }
+  /** La segunda línea del viaje plegado: lo que se carga, con lo de «solo este viaje» y «Ver» incluido. */
+  function pintarResumenCarga() {
+    const el = $("#resumen-carga");
+    el.hidden = !viaje;
+    el.textContent = viaje ? resumenCarga({ redes: redesDelViaje(), ...cargaDelViaje(), hayTarjetas: hayTarjetas() }).replaceAll(NB, " ") : "";
+  }
+
+  /** Lo que muestra la franja de su estado: tiempo exigente, «Solo este viaje», el bloque «Carga» y su resumen. */
+  function sincronizarFranja() {
+    const hay = viaje !== null;
+    const solo = viaje?.solo ?? {};
+    const exigente = solo.exigente === true;
+    $("#tiempo-previsto").disabled = !hay;
+    $("#tiempo-exigente").disabled = !hay;
+    $("#tiempo-previsto").setAttribute("aria-pressed", String(!exigente));
+    $("#tiempo-exigente").setAttribute("aria-pressed", String(exigente));
+    const texto = textoSoloEsteViaje(solo, { redes: redesDelViaje() });
+    $("#solo-texto").textContent = texto ? ` · Solo este viaje: ${texto.replaceAll(NB, " ")}` : "";
+    pintarCarga();
+    pintarResumenCarga();
+    actualizarVelocidad();
+    actualizarTrayecto();
+  }
+
+  // ---- los datos de carga al abrir la página: las redes y las tarjetas se eligen antes del primer «Calcular»
+  function adoptarDatos(d) {
+    datosCarga = d;
+    redes = motor.redes(d);
+    if (d?.tarjetas !== undefined) catalogo = tarjetasDe(d.tarjetas);
+  }
+  async function cargarDatosUI() {
+    try {
+      const d = await motor.cargarDatos(leerJson);
+      adoptarDatos(d);
+      estadoDatos = "listo";
+    } catch {
+      estadoDatos = "fallo";
+    }
+    pintarGeneral();
+    sincronizarFranja();
+  }
+
+  // ---- la franja: interruptor, al momento; campos de texto, 250-300 ms después de teclear (o con Intro o al salir del campo)
+  const aplicarFranja = retardar(() => { if (viaje && !calculando) reevaluar(); }, PAUSA_FRANJA_MS);
+  /** Lo que cambia un campo de la franja a mano sustituye el atajo «solo este viaje» de ese mismo valor. */
+  const CLAVE_SOLO = { "velocidad-relativa": "velocidadRelativa", "velocidad-maxima": "velocidadMaxima", minimo: "minimo" };
+  function quitarSolo(clave) {
+    if (!viaje || viaje.solo[clave] === undefined) return;
+    const { [clave]: _quitado, ...resto } = viaje.solo;
+    viaje.solo = resto;
+    sincronizarFranja();
+  }
+  for (const id of ["bateria", "salida-hora", "minimo", "soc-vuelta", "vuelta-hora", "velocidad-relativa", "velocidad-maxima"]) {
+    const el = $(`#${id}`);
+    el.addEventListener("input", () => { if (CLAVE_SOLO[id]) quitarSolo(CLAVE_SOLO[id]); actualizarVelocidad(); aplicarFranja.llamar(); });
+    el.addEventListener("change", () => aplicarFranja.ahora());
+    el.addEventListener("blur", () => aplicarFranja.ahora());
+    el.addEventListener("keydown", (ev) => {
+      if (ev.key !== "Enter" || !viaje || !formulario.classList.contains("plegado")) return;
+      ev.preventDefault(); // con el formulario plegado, Intro aplica el cambio (no vuelve a pedir la ruta)
+      if (!aplicarFranja.ahora()) reevaluar();
+    });
+  }
+  $("#tiempo-previsto").addEventListener("click", () => { if (viaje) { viaje.solo = { ...viaje.solo, exigente: false }; sincronizarFranja(); reevaluar(); } });
+  $("#tiempo-exigente").addEventListener("click", () => { if (viaje) { viaje.solo = { ...viaje.solo, exigente: true }; sincronizarFranja(); reevaluar(); } });
+
+  formulario.addEventListener("input", () => programarGuardado());
+  formulario.addEventListener("change", () => guardarFormulario());
+  for (const id of ["ocupantes", "equipaje"]) $(`#${id}`).addEventListener("input", actualizarPeso);
+  for (const r of formulario.querySelectorAll('input[name="trayecto"]')) r.addEventListener("change", () => { actualizarTrayecto(); guardarFormulario(); });
+  pintarGeneral();
+  sincronizarFranja();
+  cargarDatosUI();
+
+  // ---- errores del formulario y estados (junto a la franja, sin saltar arriba)
   function mostrarErrores(lista, foco) {
     cajaErrores.hidden = false;
     cajaErrores.replaceChildren(lista.length === 1 ? h("p", {}, lista[0]) : h("ul", {}, lista.map((t) => h("li", {}, t))));
-    if (foco) foco.focus(); else cajaErrores.focus();
+    // Mientras se escribe en un campo de la franja (p. ej. al borrar cifras de la velocidad), el foco se queda en el campo: el error se lee, pero no saca al usuario de donde escribe
+    if (escribiendoEnFranja()) return;
+    if (foco) foco.focus(); else cajaErrores.focus({ preventScroll: true });
+  }
+  function escribiendoEnFranja() {
+    const a = document.activeElement;
+    return Boolean(a && a.matches?.("input, select, textarea") && a.closest?.(".franja, #mas-ajustes"));
   }
   function ocultarErrores() {
     cajaErrores.hidden = true;
@@ -1154,54 +1274,67 @@ async function iniciar() {
 
   function marcar(id) { $(`#${id}`).setAttribute("aria-invalid", "true"); }
 
-  function leerEntrada() {
+  /**
+   * Lo que va en `ajustes.viaje` (batería, salida y vuelta, velocidad, mínimo, «Salgo de vuelta con», ocupantes y equipaje), leído de los campos. `fechaSalida` / `fechaVuelta`: el día (los de
+   * «Calcular»; con un viaje en pantalla, los del último cálculo: la franja solo cambia la hora). `base`: ocupantes y equipaje de ese cálculo, que la franja no toca.
+   */
+  function leerViaje({ idaYVuelta, fechaSalida, fechaVuelta, base = null }) {
     const errores = [];
     let primero = null;
     const falla = (texto, el) => { errores.push(texto); if (!primero && el) primero = el; };
-
-    const o = origen.obtener();
-    const d = destino.obtener();
-    if (!o) { falla("Elige el origen de la lista de sugerencias o márcalo en el mapa.", origen.input); origen.input.setAttribute("aria-invalid", "true"); }
-    if (!d) { falla("Elige el destino de la lista de sugerencias o márcalo en el mapa.", destino.input); destino.input.setAttribute("aria-invalid", "true"); }
-
-    const { por, errores: porVacios } = puntosPorDelFormulario(camposPor.map((c) => c.lugar.obtener()));
-    for (const i of porVacios) {
-      falla(`Elige el punto intermedio ${i + 1} de la lista de sugerencias o márcalo en el mapa, o quítalo con «× Quitar».`, camposPor[i].lugar.input);
-      camposPor[i].lugar.input.setAttribute("aria-invalid", "true");
-    }
-
-    const idaYVuelta = $("#tr-idavuelta").checked;
-    const fechaHora = (idF, idH, nombre) => {
-      if (!val(idF) || !val(idH)) { marcar(val(idF) ? idH : idF); falla(`Pon la fecha y la hora de ${nombre}.`, $(`#${val(idF) ? idH : idF}`)); return null; }
-      return instanteMadrid(`${val(idF)}T${val(idH)}`);
+    const fechaHora = (fecha, idH, nombre) => {
+      if (!fecha || !val(idH)) { marcar(fecha ? idH : idH.replace("hora", "fecha")); falla(`Pon la fecha y la hora de ${nombre}.`, $(`#${fecha ? idH : idH.replace("hora", "fecha")}`)); return null; }
+      return instanteMadrid(`${fecha}T${val(idH)}`);
     };
-    const salidaMs = fechaHora("salida-fecha", "salida-hora", "salida");
-    const vueltaMs = idaYVuelta ? fechaHora("vuelta-fecha", "vuelta-hora", "la vuelta") : null;
-
+    const salidaMs = fechaHora(fechaSalida, "salida-hora", "salida");
+    const vueltaMs = idaYVuelta ? fechaHora(fechaVuelta, "vuelta-hora", "la vuelta") : null;
     const numero = (id, nombre, { vacio } = {}) => {
       const x = leerNumero(val(id));
       if (x === null && vacio !== undefined) return vacio;
       if (x === null || Number.isNaN(x)) { marcar(id); falla(`${nombre}: pon un número.`, $(`#${id}`)); return null; }
       return x;
     };
-    const entrada = {
-      origen: o, destino: d, por, idaYVuelta, salidaMs, vueltaMs,
-      soc0: numero("bateria", "Batería al salir"),
-      // «Salgo de vuelta con» (opcional, vacío = null): solo cuenta con ida y vuelta; con «Solo ida» el campo está oculto y no se lee ni se valida
-      socVuelta: idaYVuelta ? numero("soc-vuelta", "Salgo de vuelta con", { vacio: null }) : null,
-      velocidadRelativa: numero("velocidad-relativa", "Velocidad relativa"),
-      // «Velocidad máxima» (opcional, vacío = null): sin tope
-      velocidadMaxima: numero("velocidad-maxima", "Velocidad máxima", { vacio: null }),
-      ocupantes: numero("ocupantes", "Ocupantes", { vacio: 0 }),
-      equipajeKg: numero("equipaje", "Equipaje", { vacio: 0 }),
-      minimo: numero("minimo", "Llegar con al menos", { vacio: 0 }),
-      // el consumo de referencia y el nombre salen de «Mi coche» (la batería disponible y la carga máxima, de P y de los datos del plan); `coche` es «Marca Modelo Versión».
-      // El motor recibe factorConsumo = consumo de referencia ÷ el del motor (1 para el C-HR+ de por defecto); `consumoRef` solo sirve para la línea «Coche: …» del resultado
-      factorConsumo: coche ? factorDeCoche(coche, P) : 1,
-      consumoRef: coche?.consumoRef ?? null,
-      coche: sinCoche ? null : coche?.nombre ?? null,
+    // fuera de rango: el aviso lleva al campo (antes lo decía el motor, sin señalar dónde)
+    const enRango = (x, id, nombre, [min, max]) => {
+      if (x === null || (x >= min && x <= max)) return x;
+      marcar(id); falla(`${nombre}: pon un número entre ${min} y ${max}.`, $(`#${id}`)); return null;
     };
-    return { entrada, errores, primero };
+    const v = {
+      soc0: numero("bateria", "Batería al salir"),
+      salidaMs, vueltaMs,
+      // «Salgo de vuelta con» (opcional, vacío = null): solo cuenta con ida y vuelta
+      socVuelta: idaYVuelta ? numero("soc-vuelta", "Salgo de vuelta con", { vacio: null }) : null,
+      velocidadRelativa: enRango(numero("velocidad-relativa", "Velocidad relativa"), "velocidad-relativa", "Velocidad", LIMITES_RELATIVA),
+      // «Velocidad máxima» (opcional, vacío = null): sin tope
+      velocidadMaxima: enRango(numero("velocidad-maxima", "Velocidad máxima", { vacio: null }), "velocidad-maxima", "Velocidad máxima", LIMITES_MAXIMA),
+      ocupantes: base ? base.ocupantes : numero("ocupantes", "Ocupantes", { vacio: 0 }),
+      equipajeKg: base ? base.equipajeKg : numero("equipaje", "Equipaje", { vacio: 0 }),
+      minimo: numero("minimo", "Llegar con al menos", { vacio: MINIMO_DEFECTO }),
+    };
+    return { viaje: v, errores, primero };
+  }
+
+  /** Lo que se manda a `obtenerViaje` (los lugares y los instantes) y los ajustes del viaje, leídos del formulario. */
+  function leerEntrada() {
+    const errores = [];
+    let primero = null;
+    const falla = (texto, el) => { errores.push(texto); if (!primero && el) primero = el; };
+    const o = origen.obtener();
+    const d = destino.obtener();
+    if (!o) { falla("Elige el origen de la lista de sugerencias o márcalo en el mapa.", origen.input); origen.input.setAttribute("aria-invalid", "true"); }
+    if (!d) { falla("Elige el destino de la lista de sugerencias o márcalo en el mapa.", destino.input); destino.input.setAttribute("aria-invalid", "true"); }
+    const { por, errores: porVacios } = puntosPorDelFormulario(camposPor.map((c) => c.lugar.obtener()));
+    for (const i of porVacios) {
+      falla(`Elige el punto intermedio ${i + 1} de la lista de sugerencias o márcalo en el mapa, o quítalo con «× Quitar».`, camposPor[i].lugar.input);
+      camposPor[i].lugar.input.setAttribute("aria-invalid", "true");
+    }
+    const idaYVuelta = $("#tr-idavuelta").checked;
+    const fechas = { salida: val("salida-fecha"), vuelta: val("vuelta-fecha") };
+    const lectura = leerViaje({ idaYVuelta, fechaSalida: fechas.salida, fechaVuelta: fechas.vuelta });
+    errores.push(...lectura.errores);
+    primero ??= lectura.primero;
+    const entrada = { origen: o, destino: d, por, idaYVuelta, salidaMs: lectura.viaje.salidaMs, vueltaMs: lectura.viaje.vueltaMs, meteoManual: null };
+    return { entrada, viaje: lectura.viaje, fechas, errores, primero };
   }
 
   // ---- progreso
@@ -1227,87 +1360,251 @@ async function iniciar() {
     btnCalcular.textContent = si ? "Calculando…" : "Calcular";
     seccionResultado.setAttribute("aria-busy", String(si));
   }
-
-  // ---- gráfico
-  function dibujarGrafico() {
-    const caja = $("#grafico-caja");
-    if (!caja || !viajeActual) return;
-    const ancho = Math.floor(caja.clientWidth) || 360;
-    if (caja.dataset.ancho === String(ancho)) return;
-    caja.dataset.ancho = String(ancho);
-    caja.innerHTML = graficoSvg(viajeActual.trayectos, { ancho, minimo: viajeActual.entrada.minimo });
+  /** El plan anterior, atenuado mientras se recalcula (se pinta solo el resultado de la última edición). */
+  function atenuar(si) {
+    contenido.classList.toggle("recalculando", si);
+    seccionResultado.setAttribute("aria-busy", String(si));
   }
 
-  function soltarMapaResultado() {
-    try { mapaResultado?.destruir(); } catch { /* ya no está */ }
-    mapaResultado = null;
-    mapaIdaActual = null;
+  // ---- el formulario plegado: una línea con lo que esconde, con «Editar» y «Cancelar»
+  const resumenViaje = $("#resumen-viaje");
+  function plegar() {
+    formulario.classList.add("plegado");
+    $("#parte-lugares").hidden = true;
+    $("#parte-datos").hidden = true;
+    $("#parte-carga").hidden = true;
+    resumenViaje.hidden = false;
+    $("#btn-editar").hidden = false;
+    $("#btn-cancelar-edicion").hidden = true;
+    btnCalcular.hidden = true;
+    const s = viaje.snapshot;
+    $("#resumen-texto").textContent = resumenFormulario({
+      origen: s.origen.nombre, destino: s.destino.nombre, por: s.por.map((p) => p.nombre), idaYVuelta: s.idaYVuelta, salidaMs: viaje.viaje.salidaMs, vueltaMs: viaje.viaje.vueltaMs, ocupantes: viaje.viaje.ocupantes,
+    }).replaceAll(NB, " ");
+    actualizarTrayecto();
+  }
+  function desplegar() {
+    formulario.classList.remove("plegado");
+    $("#parte-lugares").hidden = false;
+    $("#parte-datos").hidden = false;
+    $("#parte-carga").hidden = false;
+    $("#btn-editar").hidden = true;
+    $("#btn-cancelar-edicion").hidden = !viaje;
+    btnCalcular.hidden = false;
+    actualizarTrayecto();
+  }
+  $("#btn-editar").addEventListener("click", () => { desplegar(); origen.input.focus({ preventScroll: true }); });
+  $("#btn-cancelar-edicion").addEventListener("click", () => {
+    // cerrar sin perder el resultado: el formulario vuelve a lo del último «Calcular» (lo de la franja ya se aplicó al momento y se queda)
+    restaurarFormulario(viaje.snapshotFormulario, { soloViaje: true });
+    ocultarErrores();
+    plegar();
+    $("#btn-editar").focus();
+  });
+
+  // ---- «Abrir en Google Maps»: un botón por tramo (hasta 3 paradas por enlace en el móvil); el enlace se construye SOLO al pulsar, nunca antes (privacidad: el recorrido no sale hasta entonces)
+  function botonesMapa(r, i) {
+    if (r.estado === "sin_plan" || r.estado === "fallo_datos") return null;
+    const tramos = navegacionDelTrayecto({ de: r.de, a: r.a, por: r.por, puntos: viaje.obtenido.trayectos[i]?.ruta?.puntos ?? [] }, r);
+    return h("div", { class: "navegacion" }, tramos.map((tramo) => h("button", {
+      type: "button", class: "boton boton-mapa",
+      onclick: () => { window.open(urlGoogleMaps(tramo), "_blank", "noopener"); },
+    }, tramo.texto)));
   }
 
-  // Ruta de la ida con sus puntos: A (origen), 1 y 2 (pasando por) y B (destino). Sin puntos intermedios solo se dibuja
-  // (`siempre`) al abrir el plan de carga, para marcar las paradas.
-  function mapaDeLaIda(ida, { siempre = false } = {}) {
-    if (!siempre && !ida?.por?.length) return null;
-    const marcas = [
+  // «Contar cómo funciona este cargador»: abre el correo con los datos del cargador (y nada del viaje)
+  // (con el nombre del coche y su potencia máxima de carga de «Mi coche» en la línea «modelo de coche»; nada más del usuario)
+  // la forma de pago de la parada del plan que lleva ese cargador («con Electromaps», o el pago directo si es otra parada o una alternativa)
+  const pagoDelCargador = (c) => pagoParaCorreo(viaje?.evaluacion?.trayectos.flatMap((r) => r.paradas).find((p) => p.cargador?.id === c?.id));
+  const enlaceInforme = (cargador, precio, aprox, franja, rango) => h("a", { class: "informar", href: correoCargador({ cargador, precio, pago: pagoDelCargador(cargador), franja, rango, aprox, coche: sinCoche ? undefined : coche }), rel: "noopener" }, TEXTO_INFORMAR);
+
+  // ---- cambiar una parada a mano: «Cambiar» abre las alternativas y elegir una la FIJA (solo este viaje); «Automática» vuelve a la propuesta de la app
+  async function alternar(r, i, boton, caja) {
+    const abierta = boton.getAttribute("aria-expanded") === "true";
+    boton.setAttribute("aria-expanded", String(!abierta));
+    caja.hidden = abierta;
+    if (abierta || caja.dataset.listo) return;
+    caja.dataset.listo = "1";
+    caja.replaceChildren(h("p", { class: "ayuda" }, "Buscando otros cargadores…"));
+    await siguienteCuadro();
+    let alts;
+    try {
+      alts = await motor.alternativas(viaje.obtenido, ajustesCompletos(), viaje.obtenido.datosCarga, r.id, i);
+    } catch (e) {
+      caja.replaceChildren(h("p", { class: "ayuda", role: "alert" }, e?.mensaje ?? "No se han podido buscar otros cargadores."));
+      delete caja.dataset.listo;
+      return;
+    }
+    caja.replaceChildren(...(alts.length
+      ? [h("p", { class: "ayuda" }, "Otro cargador para esta parada:"),
+        h("ul", { class: "alternativas" }, alts.map((a) => h("li", {}, h("button", { type: "button", class: "alternativa", onclick: () => cambiarParada(r, i, a.id) }, textoAlternativa(a)), enlaceInforme(a.cargador, a.precio, a.precioAprox, a.precioFranja, a.precioRango))))]
+      : [h("p", { class: "ayuda" }, "No hay otro cargador rápido que sirva para esta parada.")]));
+  }
+  async function cambiarParada(r, i, idNuevo) {
+    viaje.solo = fijarParada(ajustesCompletos(), r.id, idNuevo, r.paradas[i].id).soloEsteViaje;
+    await reevaluar();
+    document.querySelector(`#cambiar-${r.id}-${i}`)?.focus();
+  }
+  async function soltar(r, p) {
+    viaje.solo = soltarParada(ajustesCompletos(), r.id, p.id).soloEsteViaje;
+    await reevaluar();
+  }
+  /** Un botón de «sin plan» o de «llegas justo»: su parche vale solo para este viaje y hasta el próximo «Calcular». */
+  function aplicarBoton(ajustes) {
+    viaje.solo = aplicarSugerencia(ajustesCompletos(), { ajustes }).soloEsteViaje;
+    sincronizarFranja();
+    reevaluar();
+  }
+
+  // ---- una tarjeta por trayecto
+  function tarjetaResultado(r, i, ev) {
+    const x = textosResultado(r, ev.ajustes, { tramos: viaje.obtenido.trayectos[i]?.ruta?.tramos, tarjetas: tarjetasDelUsuario().length });
+    const conPlan = r.estado === "con_paradas";
+    const sinPastilla = r.estado === "sin_parar" || r.estado === "justo";
+    const reintentar = (texto = TEXTO_REINTENTAR) => h("button", { type: "button", class: "boton", onclick: () => reevaluar({ datos: true }) }, texto);
+    return h("article", { class: `trayecto e-${r.estado} c-${r.carga}`, "aria-label": x.titulo },
+      h("h3", { class: "t-titulo" }, x.titulo),
+      sinPastilla ? null : h("p", { class: "pastilla" }, x.etiqueta),
+      x.resumen ? h("p", { class: "t-principal" }, x.resumen) : null,
+      x.tarjetas ? h("p", { class: "t-tarjetas" }, x.tarjetas) : null,
+      x.otraPrioridad ? h("div", { class: "t-otra" }, h("p", { class: "t-secundaria" }, x.otraPrioridad.texto),
+        x.otraPrioridad.boton ? h("button", { type: "button", class: "boton", onclick: () => aplicarBoton(x.otraPrioridad.boton.ajustes) }, x.otraPrioridad.boton.texto) : null) : null,
+      x.secundaria && !x.justo ? h("p", { class: "t-secundaria" }, x.secundaria) : null,
+      x.justo ? h("div", { class: "t-justo" }, h("p", { class: "t-secundaria" }, x.justo.aviso),
+        h("button", { type: "button", class: "boton", onclick: () => aplicarBoton(x.justo.boton.ajustes) }, x.justo.boton.texto)) : null,
+      x.sinPlan ? h("div", { class: "t-sinplan" }, h("p", { class: "t-principal t-causa" }, x.sinPlan.mensaje),
+        x.sinPlan.botones.length ? h("div", { class: "t-botones" }, x.sinPlan.botones.map((b) => h("button", { type: "button", class: "boton", onclick: () => aplicarBoton(b.ajustes) }, b.texto))) : null,
+        x.sinPlan.reintentar ? reintentar() : null) : null,
+      x.falloDatos ? h("div", { class: "t-sinplan" }, h("p", { class: "t-principal t-causa", role: "alert" }, x.falloDatos.mensaje), reintentar(x.falloDatos.boton.texto)) : null,
+      x.parcial ? h("div", { class: "t-parcial" }, h("p", { class: "ayuda plan-aviso" }, x.parcial.mensaje), reintentar(x.parcial.boton.texto)) : null,
+      h("p", { class: "ayuda t-nota" }, x.notaEscenario),
+      conPlan ? h("p", { class: "t-salida" }, x.salida) : null,
+      conPlan ? h("ol", { class: "paradas" }, x.paradas.map((p, k) => {
+        const real = r.paradas[k];
+        const caja = h("div", { class: "alternativas-caja", id: `alt-${r.id}-${k}`, hidden: true });
+        const boton = h("button", {
+          type: "button", class: "boton", id: `cambiar-${r.id}-${k}`, "aria-expanded": "false", "aria-controls": `alt-${r.id}-${k}`,
+          onclick: () => alternar(r, k, boton, caja),
+        }, TEXTO_CAMBIAR);
+        return h("li", { class: "parada" },
+          h("div", { class: "parada-fila" },
+            h("p", { class: "parada-texto" }, h("span", { class: `marca-chip ${r.id === "vuelta" ? "parada-vuelta" : "parada"}` }, rotuloParada(r.id, k)), " ", p.prefijo, h("strong", {}, p.nombre), ` (${p.operador}) · ${p.detalle}`,
+              // un espacio antes de cada etiqueta: sin él, un lector de pantalla lee «sin revisarElegida por ti» de corrido
+              p.manual ? " " : null, p.manual ? h("span", { class: "etiqueta-manual" }, p.etiquetaManual) : null,
+              p.pago ? " " : null, p.pago ? h("span", { class: "parada-pago" }, p.pago) : null),
+            h("div", { class: "parada-botones" }, boton, p.manual ? h("button", { type: "button", class: "boton", onclick: () => soltar(r, real) }, TEXTO_AUTOMATICA) : null)),
+          // Plan B: a dónde ir si este cargador falla (sin cálculo, p. ej. la carga en el destino, no se dice nada)
+          p.planB ? h("p", { class: p.planB.aviso ? "parada-planb plan-b-aviso" : "parada-planb" }, p.planB.texto) : null,
+          enlaceInforme(real.cargador, real.precio, real.precioAprox, real.precioFranja, real.precioRango),
+          caja);
+      })) : null,
+      x.llegada && (conPlan || sinPastilla) ? h("p", { class: "t-llegada" }, x.llegada) : null,
+      // la distancia, el tiempo de conducción y el reparto por vías van DEBAJO de las paradas: el estado y la primera parada se ven sin desplazarse (móvil de 375 × 667)
+      h("p", { class: "t-distancia" }, x.distanciaTiempo),
+      x.reparto ? h("p", { class: "t-reparto" }, x.reparto) : null,
+      botonesMapa(r, i),
+      x.desglose.meteorologia ? h("p", { class: "t-desglose" }, x.desglose.meteorologia) : null,
+      x.desglose.porQue ? h("p", { class: "t-desglose" }, x.desglose.porQue) : null,
+      h("p", { class: "t-fuente" }, x.fuente));
+  }
+
+  // ---- mapa del viaje: la ruta de la ida con A, 1, 2, B y las paradas de la ida (P1…) y de la vuelta (V1…), diferenciadas; se conserva entre recálculos
+  function soltarMapa() {
+    try { mapaDelViaje?.mapa?.destruir(); } catch { /* ya no está */ }
+    mapaDelViaje = null;
+  }
+  function marcasDelViaje(ev) {
+    const ida = ev.trayectos[0];
+    const extremos = [
       { lat: ida.de.lat, lon: ida.de.lon, texto: "A", titulo: ida.de.nombre },
       ...(ida.por ?? []).map((p, i) => ({ lat: p.lat, lon: p.lon, texto: String(i + 1), titulo: p.nombre })),
       { lat: ida.a.lat, lon: ida.a.lon, texto: "B", titulo: ida.a.nombre },
     ];
-    const caja = h("div", { id: "mapa-ruta-caja", class: "mapa-caja", role: "group", "aria-label": "Mapa de la ruta de ida" });
-    const leyenda = h("p", { class: "ayuda" }, marcas.map((m) => `${m.texto} ${m.titulo}`).join(" · "));
-    return {
-      marcas, caja, leyenda,
-      elemento: h("figure", { class: "mapa-ruta" }, h("figcaption", {}, h("h3", {}, "Ruta de la ida"), leyenda), caja),
-    };
+    const paradas = ev.trayectos.flatMap((r) => r.paradas.map((p, i) => ({
+      lat: p.cargador.lat, lon: p.cargador.lon, texto: rotuloParada(r.id, i), titulo: p.cargador.nombre, clase: r.id === "vuelta" ? "parada-vuelta" : "parada",
+    })));
+    return { extremos, paradas };
+  }
+  /** La figura del mapa para este pintado, o null si no hay nada que marcar (ni paradas ni puntos intermedios). */
+  function figuraMapa(ev) {
+    const { extremos, paradas } = marcasDelViaje(ev);
+    if (!paradas.length && extremos.length <= 2) { soltarMapa(); return null; }
+    const todas = [...extremos, ...paradas];
+    if (!mapaDelViaje) {
+      const caja = h("div", { id: "mapa-ruta-caja", class: "mapa-caja", role: "group", "aria-label": "Mapa de la ruta de ida, con las paradas de carga" });
+      const leyendaMapa = h("p", { class: "ayuda" });
+      mapaDelViaje = { caja, leyendaMapa, mapa: null, clave: null, figura: h("figure", { class: "mapa-ruta" }, h("figcaption", {}, h("h3", {}, "Mapa del viaje"), leyendaMapa), caja) };
+    }
+    mapaDelViaje.leyendaMapa.textContent = todas.map((m) => `${m.texto} ${m.titulo}`).join(" · ");
+    mapaDelViaje.marcas = todas;
+    return mapaDelViaje.figura;
+  }
+  /** Con la figura ya en el documento: crea el mapa la primera vez y redibuja solo si cambiaron las marcas (así no salta el encuadre que el usuario haya movido). */
+  function dibujarMapa() {
+    if (!mapaDelViaje) return;
+    const m = mapaDelViaje;
+    try {
+      m.mapa ??= crearMapa(m.caja, { interactivo: false });
+      const clave = JSON.stringify(m.marcas.map((x) => [x.texto, x.lat, x.lon]));
+      if (clave !== m.clave) {
+        mostrarRuta(m.mapa, viaje.obtenido.trayectos[0].ruta.puntos, { marcadores: m.marcas });
+        m.clave = clave;
+      }
+      requestAnimationFrame(() => m.mapa?.mapa.invalidateSize());
+    } catch (e) {
+      console.error(e);   // sin mapa la página sigue funcionando: la ruta y las cifras no dependen de él
+      m.caja.replaceChildren(h("p", { class: "ayuda" }, "No se ha podido dibujar el mapa."));
+    }
   }
 
-  function pintarResultado(viaje) {
-    viajeActual = viaje;
+  // ---- gráfico
+  function dibujarGrafico() {
+    const caja = $("#grafico-caja");
+    if (!caja || !viaje) return;
+    const ancho = Math.floor(caja.clientWidth) || 360;
+    if (caja.dataset.ancho === String(ancho)) return; // el ancho no cambió: nada que redibujar
+    caja.dataset.ancho = String(ancho);
+    caja.innerHTML = graficoSvg(viaje.evaluacion.trayectos, { ancho, efectivo: viaje.evaluacion.ajustes, rutas: viaje.obtenido.trayectos.map((t) => t.ruta?.tramos ?? null) });
+  }
+
+  // ---- pintar el resultado (de la última edición)
+  function pintarResultado() {
+    const ev = viaje.evaluacion;
     observador?.disconnect();
-    soltarMapaResultado();
-    reiniciarPlan();
-    const minimo = viaje.entrada.minimo;
-    const mapaIda = mapaDeLaIda(viaje.trayectos[0]);
-    mapaIdaActual = mapaIda;
+    atenuar(false);
+    const cocheTexto = textoCoche({ coche: ev.ajustes.nombre, factorConsumo: ev.ajustes.factorConsumo, consumoRef: ev.ajustes.consumoRef });
+    const notas = notasDelResultado(ev);
+    const mapa = figuraMapa(ev);
     // replaceChildren convierte null y undefined en texto («null»): lo que no hay (avisos, mapa) se quita antes
-    const cocheTexto = textoCoche(viaje.entrada);
     contenido.replaceChildren(...[
       cocheTexto ? h("p", { class: "ayuda nota-coche" }, cocheTexto) : null,
-      h("div", { class: "tarjetas" }, viaje.trayectos.map((t) => tarjeta(t, minimo, viaje.entrada.socVuelta))),
-      // «Planificar la carga» solo si algún trayecto tiene la carga recomendada o necesaria
-      viaje.trayectos.some((t) => t.evaluacion.veredicto !== "sin_carga") ? zonaPlan : null,
-      listaAvisos(viaje),
-      mapaIda?.elemento,
+      h("div", { class: "tarjetas" }, ev.trayectos.map((r, i) => tarjetaResultado(r, i, ev))),
+      notas.length ? h("section", { class: "notas", "aria-label": "Notas" }, notas.map((n) => h("p", { class: "ayuda nota-censo" }, n))) : null,
+      listaAvisos(ev, viaje.descartes),
+      mapa,
       h("figure", { class: "grafico" },
-        h("figcaption", {}, h("h3", {}, "Batería a lo largo del viaje"), leyenda()),
+        h("figcaption", {}, h("h3", {}, "Batería a lo largo del viaje"), leyenda(ev)),
         h("div", { id: "grafico-caja", class: "grafico-svg" })),
-      tablaHtml(viaje),
+      tablaHtml(ev),
     ].filter(Boolean));
-    if (mapaIda) {
-      try {
-        mapaResultado = crearMapa(mapaIda.caja, { interactivo: false });
-        mostrarRuta(mapaResultado, viaje.trayectos[0].puntos, { marcadores: mapaIda.marcas });
-        requestAnimationFrame(() => mapaResultado?.mapa.invalidateSize());
-      } catch (e) {
-        console.error(e);   // sin mapa la página sigue funcionando: la ruta y las cifras no dependen de él
-        mapaIda.caja.replaceChildren(h("p", { class: "ayuda" }, "No se ha podido dibujar el mapa."));
-      }
-    }
+    dibujarMapa();
     dibujarGrafico();
     const caja = $("#grafico-caja");
     if (typeof ResizeObserver !== "undefined") {
-      observador = new ResizeObserver(() => dibujarGrafico());
+      // redibujar en el siguiente cuadro y solo si el ancho cambió: así el navegador no avisa de «ResizeObserver loop»
+      observador = new ResizeObserver(() => requestAnimationFrame(dibujarGrafico));
       observador.observe(caja);
     }
   }
 
   function pintarError(e) {
-    viajeActual = null;
-    soltarMapaResultado();
-    const botones = [h("button", { type: "button", class: "boton", onclick: () => ejecutar(ultimaEntrada) }, "Reintentar")];
+    viaje = null;
+    soltarMapa();
+    sincronizarFranja();
+    const botones = [h("button", { type: "button", class: "boton", onclick: () => ejecutar(ultimoCalculo) }, "Reintentar")];
     const soloMeteo = e.servicio === "meteo";
     if (soloMeteo) {
-      botones.push(h("button", { type: "button", class: "boton", onclick: () => ejecutar({ ...ultimaEntrada, meteoManual: TIEMPO_MANUAL }) },
+      botones.push(h("button", { type: "button", class: "boton", onclick: () => ejecutar({ ...ultimoCalculo, entrada: { ...ultimoCalculo.entrada, meteoManual: TIEMPO_MANUAL } }) },
         "Calcular con 10 °C sin viento"));
     }
     const nombres = { valhalla: "el servicio de rutas", altitud: "el servicio de altitud", meteo: "el servicio del tiempo" };
@@ -1318,31 +1615,133 @@ async function iniciar() {
       h("div", { class: "botones" }, botones)));
   }
 
-  async function ejecutar(entrada) {
+  // ---- «Calcular» (con red) y recalcular (sin red mientras se pueda)
+  let ultimoCalculo = null; // { entrada, viaje, fechas, snapshot }: lo que se manda otra vez con «Reintentar»
+
+  /** Los datos de carga que devuelve el motor sustituyen a los de la página (un censo que ahora sí llegó, unas tarjetas nuevas); si al abrir no cargaron, se pintan ahora. */
+  function aceptarDatos(obtenido) {
+    if (!obtenido?.datosCarga || obtenido.datosCarga === datosCarga) return;
+    const eraFallo = estadoDatos !== "listo";
+    adoptarDatos(obtenido.datosCarga);
+    if (eraFallo) { estadoDatos = "listo"; pintarGeneral(); }
+  }
+
+  /**
+   * Un «Calcular»: obtiene (ruta, altitud, meteo y cargadores, con red) y evalúa. Lo de «solo este viaje» y el tiempo exigente se vacían aquí. El resultado anterior (y su mapa) se retira cuando
+   * el cálculo ya ha pasado la validación de la entrada: `obtenerViaje` avisa del primer paso solo después de validar. Si la entrada no vale, queda el viaje que había y solo salen los errores.
+   */
+  async function ejecutar(calculo) {
+    const { entrada, viaje: ajViaje, fechas, snapshot } = calculo;
     ocultarErrores();
+    aplicarFranja.cancelar();
+    const seq = edicion.abrir();
+    const nuevo = { entrada, viaje: ajViaje, solo: {}, fechas, snapshotFormulario: snapshot, snapshot: { origen: entrada.origen, destino: entrada.destino, por: entrada.por, idaYVuelta: entrada.idaYVuelta }, obtenido: null, evaluacion: null, descartes: [] };
+    try {
+      validarAjustes(ajustesCompletos(nuevo), { ahoraMs: Date.now(), manual: Boolean(entrada.meteoManual) });
+    } catch (e) {
+      mostrarErrores([e?.mensaje ?? "Revisa los datos del viaje."]);
+      return;
+    }
+    if (!motor.disponible) { mostrarErrores(["El cálculo del viaje todavía no está disponible en esta versión."]); return; }
+    ultimoCalculo = calculo;
+    calculando = true;
     ocupado(true);
     iniciarProgreso();
-    // El resultado anterior (y su mapa) se retira cuando el cálculo ya ha pasado la validación de la entrada: calcularViaje avisa del primer
-    // paso solo después de validar (rangos, fechas, masa máxima). Si la entrada no vale, queda el viaje que había y solo salen los errores.
     let retirado = false;
     const retirarAnterior = () => {
       if (retirado) return;
       retirado = true;
-      ultimaEntrada = entrada;
-      soltarMapaResultado();
+      soltarMapa();
       contenido.replaceChildren();
     };
     try {
-      const viaje = await calcularViaje(entrada, { P: aplicarCoche(P, coche), alProgreso: (paso) => { retirarAnterior(); alProgreso(paso); } });
+      // los datos de carga ya leídos al abrir la página se reutilizan (salvo un censo que no cargó: entonces el motor lo vuelve a intentar)
+      const previos = datosCarga && !datosCarga.sinCenso ? datosCarga : undefined;
+      const obtenido = await motor.obtener(entrada, { alProgreso: (paso) => { retirarAnterior(); alProgreso(paso); }, leerJson, ahoraMs: Date.now(), secuencia: seq, datosCarga: previos });
+      if (!edicion.esUltima(seq)) return;
+      aceptarDatos(obtenido);
+      const evaluacion = motor.evaluar(obtenido, ajustesCompletos(nuevo), obtenido.datosCarga, { secuencia: seq });
+      retirarAnterior();
       terminarProgreso();
-      pintarResultado(viaje);
-      seccionResultado.scrollIntoView({ block: "start", behavior: "smooth" });
+      nuevo.obtenido = obtenido;
+      nuevo.evaluacion = evaluacion;
+      viaje = nuevo;
+      sincronizarFijadas();
+      sincronizarFranja();
+      pintarResultado();
+      plegar();
+      // la pantalla salta al resumen del viaje, no a la cabecera: el estado y la primera parada se ven sin desplazarse.
+      // En pantalla estrecha la franja ya no deja sitio a la primera parada: se salta a la tarjeta del resultado (la franja queda justo encima)
+      const estrecha = window.matchMedia?.("(max-width: 559px)").matches;
+      const destino = (estrecha && document.querySelector("#resultado .trayecto")) || resumenViaje;
+      requestAnimationFrame(() => destino.scrollIntoView({ block: "start", behavior: "smooth" }));
     } catch (e) {
       terminarProgreso();
       if (e?.servicio === "entrada") mostrarErrores([e.mensaje]);
       else { retirarAnterior(); pintarError(e ?? {}); }
     } finally {
+      calculando = false;
       ocupado(false);
+    }
+  }
+
+  /** Lo que el motor devuelve de las paradas a mano: las que siguen valiendo se conservan; las descartadas se dicen UNA vez y se quitan del estado. */
+  function sincronizarFijadas() {
+    const v = viaje;
+    v.descartes = [];
+    const fijadas = { ida: [], vuelta: [] };
+    const nombres = Object.fromEntries(v.evaluacion.trayectos.flatMap((r) => r.paradas.map((p) => [p.id, p.cargador.nombre])));
+    for (const r of v.evaluacion.trayectos) {
+      fijadas[r.id] = r.fijadas?.vigentes ?? [];
+      for (const d of r.fijadas?.descartadas ?? []) v.descartes.push(`${v.evaluacion.trayectos.length > 1 ? `${NOMBRE_TRAYECTO[r.id]}: ` : ""}${textoParadaDescartada(d, nombres)}`);
+    }
+    if (v.solo.fijadas !== undefined || fijadas.ida.length || fijadas.vuelta.length) v.solo = { ...v.solo, fijadas };
+  }
+
+  /**
+   * Recalcula el viaje en pantalla tras un cambio de la franja, de la configuración general, del coche o de una parada: sin red (`evaluarViaje`) salvo que `necesitaRed` diga lo contrario
+   * (otro día en una previsión lejana, cruzar los 15 días). Solo vale la última edición: cada llamada abre un número y solo se pinta el resultado del último; mientras tanto el plan
+   * anterior se ve atenuado. `datos`: vuelve a pedir solo los cargadores (el «Reintentar» del censo).
+   */
+  async function reevaluar({ datos = false } = {}) {
+    const v = viaje;
+    if (!v || calculando) return;
+    ocultarErrores();
+    // la franja se lee primero: un campo mal escrito no toca el plan que hay en pantalla
+    const lectura = leerViaje({ idaYVuelta: v.entrada.idaYVuelta, fechaSalida: v.fechas.salida, fechaVuelta: v.fechas.vuelta, base: v.viaje });
+    if (lectura.errores.length) { const escribiendo = escribiendoEnFranja(); mostrarErrores(lectura.errores, null); if (!escribiendo) lectura.primero?.focus?.(); return; }
+    const anterior = v.viaje;
+    v.viaje = lectura.viaje;
+    const seq = edicion.abrir();
+    atenuar(true);
+    await siguienteCuadro(); // deja pintar «recalculando» antes de simular (evaluarViaje es síncrona)
+    if (!edicion.esUltima(seq)) return;
+    try {
+      const ajustes = ajustesCompletos(v);
+      validarAjustes(ajustes, { ahoraMs: Date.now(), manual: Boolean(v.entrada.meteoManual) });
+      let obtenido = v.obtenido;
+      if (datos) { obtenido = await motor.reintentar(obtenido, leerJson); aceptarDatos(obtenido); }
+      const entrada = { ...v.entrada, salidaMs: lectura.viaje.salidaMs, vueltaMs: lectura.viaje.vueltaMs };
+      if (motor.necesitaRed(obtenido, { entrada, salidaMs: entrada.salidaMs, vueltaMs: entrada.vueltaMs })?.hay) {
+        iniciarProgreso();
+        try {
+          obtenido = await motor.obtener(entrada, { previo: obtenido, alProgreso, leerJson, ahoraMs: Date.now(), secuencia: seq });
+        } finally { terminarProgreso(); }
+      }
+      if (!edicion.esUltima(seq)) return;
+      const evaluacion = motor.evaluar(obtenido, ajustes, obtenido.datosCarga, { secuencia: seq });
+      if (!edicion.esUltima(seq)) return;
+      v.obtenido = obtenido;
+      v.entrada = entrada;
+      v.evaluacion = evaluacion;
+      sincronizarFijadas();
+      sincronizarFranja();
+      pintarResultado();
+    } catch (e) {
+      if (!edicion.esUltima(seq)) return;
+      v.viaje = anterior; // el plan que sigue en pantalla es el de antes
+      atenuar(false);
+      mostrarErrores([e?.mensaje ?? "No se ha podido recalcular el viaje."]);
     }
   }
 
@@ -1350,10 +1749,10 @@ async function iniciar() {
     ev.preventDefault();
     if (!P || btnCalcular.disabled) return;
     ocultarErrores();
-    const { entrada, errores, primero } = leerEntrada();
+    const { entrada, viaje: ajViaje, fechas, errores, primero } = leerEntrada();
     if (errores.length) { mostrarErrores(errores, null); primero?.focus?.(); return; }
     guardarFormulario();
-    ejecutar(entrada);
+    ejecutar({ entrada, viaje: ajViaje, fechas, snapshot: leerGuardado(leerAlmacen(CLAVE_FORMULARIO), { campos, minFecha }) });
   });
 
   // ---- favoritos

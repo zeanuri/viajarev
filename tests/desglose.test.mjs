@@ -1,4 +1,4 @@
-// Pruebas de «¿por qué gasta más que la referencia?» (js/desglose.js, los textos de vista.js y su paso por calcularViaje). Sin red.
+// Pruebas de «¿por qué gasta más que la referencia?» (js/desglose.js, los textos de vista.js y su paso por evaluarViaje). Sin red.
 //   node --test tests/desglose.test.mjs
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -7,8 +7,8 @@ import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { parametros, masa, simular, meteoFija, tramosSinteticos, consumoLlano } from "../js/motor.js";
 import { desgloseConsumo, enterosDelDesglose, porcentajesMeteo, TERMINOS } from "../js/desglose.js";
-import { textosDesglose, textosTrayecto, NB } from "../js/vista.js";
-import { calcularViaje } from "../js/calculo.js";
+import { textosDesglose, NB } from "../js/vista.js";
+import { obtenerViaje, evaluarViaje } from "../js/calculo.js";
 import { factorDeReferencia, consumoRefMotor } from "../js/coche.js";
 import { instanteMadrid } from "../js/meteo.js";
 
@@ -247,29 +247,38 @@ const AHORA = Date.UTC(2026, 10, 27, 12, 0);
 const A = { lat: 43.2627, lon: -2.9349, nombre: "Origen A" };
 const B = { lat: 42.3407, lon: -3.7048, nombre: "Destino B" };
 
-function falsas(meteoDe) {
+function falsas(meteoDe, km = 120) {
   let n = 0;
   return {
-    P, ahoraMs: AHORA,
+    ahoraMs: AHORA,
     obtenerTrayecto: async () => {
       n++;
-      const km = 120;
       return { tramos: tramosSinteticos(km, { clase: "autopista", alt0: 200, dhTotal: n === 1 ? 300 : -300, vEstimada: 110, rumbo: n === 1 ? 20 : 200 }), km, puntos: [[A.lat, A.lon], [B.lat, B.lon]], avisos: [] };
     },
     obtenerMeteo: async () => meteoDe(),
   };
 }
 
-test("calcularViaje: cada trayecto lleva su desglose, con E6 = el central; ida y vuelta; con ficha de consumo 211", async () => {
+// Sin cargadores en la ruta: solo hace falta la curva para que la vuelta pueda planificarse (y quedar «sin_plan»); el desglose se calcula en cualquier estado
+const DATOS = { cargadores: [], curva: JSON.parse(readFileSync(join(aqui, "..", "datos", "curva_carga.json"), "utf8")), censo: [], festivos: new Set() };
+const SALIDA_V = instanteMadrid("2026-11-28T08:00");
+const VUELTA_V = instanteMadrid("2026-11-28T17:00");
+const ajustes = (factorConsumo, viaje = {}) => ({
+  general: { coche: { P, factorConsumo, cargaMaxKw: 150 } },
+  viaje: { soc0: 95, salidaMs: SALIDA_V, vueltaMs: VUELTA_V, velocidadRelativa: 100, velocidadMaxima: null, minimo: 0, socVuelta: null, ocupantes: 1, equipajeKg: 80, ...viaje },
+  soloEsteViaje: {},
+});
+
+test("evaluarViaje: cada trayecto lleva su desglose, con E6 = el central; ida y vuelta; con ficha de consumo 211", async () => {
   for (const factorConsumo of [1, factorDeReferencia(211, P)]) {
-    const entrada = { origen: A, destino: B, idaYVuelta: true, salidaMs: instanteMadrid("2026-11-28T08:00"), vueltaMs: instanteMadrid("2026-11-28T17:00"), soc0: 95, ocupantes: 1, equipajeKg: 80, minimo: 0, factorConsumo, consumoRef: Math.round(factorConsumo * 180) };
-    const viaje = await calcularViaje(entrada, falsas(() => meteoFija({ T: 4, v: 18, d: 45, p: 0.5 })));
+    const obtenido = await obtenerViaje({ origen: A, destino: B, idaYVuelta: true, salidaMs: SALIDA_V, vueltaMs: VUELTA_V }, { ...falsas(() => meteoFija({ T: 4, v: 18, d: 45, p: 0.5 })), datosCarga: DATOS });
+    const viaje = evaluarViaje(obtenido, ajustes(factorConsumo));
     assert.equal(viaje.trayectos.length, 2);
     for (const t of viaje.trayectos) {
       assert.ok(t.desglose, t.id);
-      cerca(t.desglose.E[6], t.evaluacion.central.kwh100 * 10, 0.1, `${t.id} E6`);
+      cerca(t.desglose.E[6], t.sim.previsto.kwh100 * 10, 0.1, `${t.id} E6`);
       cerca(t.desglose.referencia, Math.round(factorConsumo * 180), 1e-9);
-      const x = textosTrayecto(t, { minimo: 0 });
+      const x = textosDesglose(t.desglose);
       assert.match(sn(x.meteorologia), /^Meteorología: \+\d+ % \(/);
       assert.match(sn(x.porQue), new RegExp(`^Por qué gasta \\d+ Wh/km y no ${Math.round(factorConsumo * 180)}: `));
     }
@@ -278,38 +287,10 @@ test("calcularViaje: cada trayecto lleva su desglose, con E6 = el central; ida y
   }
 });
 
-test("textosTrayecto: sin desglose (trayectos a mano) las dos líneas son null; con él, salen en los tres veredictos", async () => {
-  const entrada = { origen: A, destino: B, idaYVuelta: false, salidaMs: instanteMadrid("2026-11-28T08:00"), soc0: 95, minimo: 0 };
-  for (const [soc0, km] of [[95, 60], [95, 120], [30, 400]]) {
-    const deps = falsas(() => meteoFija({ T: 6, v: 10, d: 90 }));
-    deps.obtenerTrayecto = async () => ({ tramos: tramosSinteticos(km, { clase: "autopista", vEstimada: 110 }), km, puntos: [[A.lat, A.lon], [B.lat, B.lon]], avisos: [] });
-    const viaje = await calcularViaje({ ...entrada, soc0 }, deps);
-    const t = viaje.trayectos[0];
-    const x = textosTrayecto(t, { minimo: 0 });
-    assert.ok(x.meteorologia && x.porQue, t.evaluacion.veredicto);
-    const { desglose, ...sin } = t;
-    const y = textosTrayecto(sin, { minimo: 0 });
-    assert.equal(y.meteorologia, null);
-    assert.equal(y.porQue, null);
-    assert.equal(y.principal, x.principal);
-  }
-});
-
-test("el desglose no cambia el resultado: las demás cifras de calcularViaje son las de siempre", async () => {
-  const entrada = { origen: A, destino: B, idaYVuelta: false, salidaMs: instanteMadrid("2026-11-28T08:00"), soc0: 90, minimo: 0 };
-  const viaje = await calcularViaje(entrada, falsas(() => meteoFija({ T: 6, v: 10, d: 90 })));
-  const t = viaje.trayectos[0];
-  const aparte = central({ tramos: t.tramos, P, velocidad: VEL, meteo: meteoFija({ T: 6, v: 10, d: 90 }), salidaMs: t.salidaMs, soc0: 90, masaKg: viaje.masaKg });
-  assert.equal(t.evaluacion.central.kwh100, aparte.kwh100);
+test("el desglose no cambia el resultado: las demás cifras de evaluarViaje son las de siempre", async () => {
+  const obtenido = await obtenerViaje({ origen: A, destino: B, idaYVuelta: false, salidaMs: SALIDA_V }, falsas(() => meteoFija({ T: 6, v: 10, d: 90 })));
+  const t = evaluarViaje(obtenido, ajustes(1, { soc0: 90, vueltaMs: null, ocupantes: 0, equipajeKg: 50 })).trayectos[0];
+  const aparte = central({ tramos: obtenido.trayectos[0].ruta.tramos, P, velocidad: VEL, meteo: meteoFija({ T: 6, v: 10, d: 90 }), salidaMs: SALIDA_V, soc0: 90, masaKg: masa(P, 0, 50) });
+  assert.equal(t.sim.previsto.kwh100, aparte.kwh100);
   assert.deepEqual(TERMINOS.map((x) => x.clave), ["velocidad", "ocupantes", "desnivel", "temperatura", "viento", "lluvia"]);
-});
-
-test("el tiempo extra de la meteo no ensucia los avisos: el desglose no añade avisos de meteo repetidos", async () => {
-  const deps = falsas(() => {
-    const avisos = [];
-    const meteo = { fuente: "prevision", orientativo: false, avisos, en() { if (!avisos.includes("aviso único")) avisos.push("aviso único"); return { T: 10, v: 0, d: 0, p: 0 }; } };
-    return meteo;
-  });
-  const viaje = await calcularViaje({ origen: A, destino: B, idaYVuelta: false, salidaMs: instanteMadrid("2026-11-28T08:00"), soc0: 90, minimo: 0 }, deps);
-  assert.deepEqual(viaje.trayectos[0].avisos, ["aviso único"]);
 });

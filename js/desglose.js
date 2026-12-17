@@ -14,6 +14,7 @@
 // El orden importa (los términos no son independientes: el viento pesa más con el coche cargado, el frío más a velocidad alta), por eso está fijo.
 import { masa, simular } from "./motor.js";
 import { consumoRefMotor, REF_TEMPERATURA_C } from "./coche.js";
+import { ADVERSO } from "./contrato.js";
 
 /** Los términos de la lista, en el orden en que se atribuyen. `clave` es la de `terminos` de lo que devuelve `desgloseConsumo`. */
 export const TERMINOS = [
@@ -36,7 +37,9 @@ function meteoCon(meteo, { temperatura, viento, lluvia }) {
 }
 
 /**
- * Reparte el consumo central de un trayecto. Mismos argumentos que `simular` (tramos, P, velocidad, meteo, salidaMs, soc0, masaKg, factorConsumo); `masaKg` es la real del viaje.
+ * Reparte el consumo de un trayecto en el escenario `escenario` («previsto», por defecto: el central de siempre; o «exigente»: ADVERSO, 5 °C menos y 10 km/h más de viento de cara, también sobre
+ * un tiempo manual). Mismos argumentos que `simular` (tramos, P, velocidad, meteo, salidaMs, soc0, masaKg, factorConsumo); `masaKg` es la real del viaje.
+ * Con el exigente, el frío y el viento extra cuentan como parte de los términos «temperatura» y «viento» (la referencia y los términos de antes no los llevan).
  * → {
  *   E: [E0 … E6]            Wh/km en la batería de cada paso (E6 es el consumo central: kwh100 × 10),
  *   terminos: { velocidad, ocupantes, desnivel, temperatura, viento, lluvia }   Wh/km, sin redondear (suman E6 − E0),
@@ -46,13 +49,15 @@ function meteoCon(meteo, { temperatura, viento, lluvia }) {
  *   meteo: { base: E3, total: E6 − E3 }                    lo que añade el tiempo a lo que se gastaría con buen tiempo (ver `porcentajesMeteo`)
  * }
  */
-export function desgloseConsumo({ tramos, P, velocidad, meteo, salidaMs, soc0, masaKg, factorConsumo = 1 }) {
+export function desgloseConsumo({ tramos, P, velocidad, meteo, salidaMs, soc0, masaKg, factorConsumo = 1, escenario = "previsto" }) {
+  const adv = escenario === "exigente" ? ADVERSO : { dT: 0, dVientoKmh: 0 };
   const f = factorConsumo;
   const llano = tramos.map((tr) => ({ ...tr, dh: 0, alt: 0 }));
   const masaDefecto = masa(P);
   const masaReal = masaKg ?? masaDefecto;
   const correr = (t, m, cond) => simular({
     tramos: t, P, velocidad: { ...velocidad, despacioPct: 0 }, meteo: meteoCon(meteo, cond), salidaMs, soc0, masaKg: m, factorConsumo: f,
+    dT: cond.temperatura ? adv.dT : 0, dVientoKmh: cond.viento ? adv.dVientoKmh : 0,
   });
   const NADA = { temperatura: false, viento: false, lluvia: false };
   const E0 = consumoRefMotor(P) * f;

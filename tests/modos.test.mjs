@@ -11,11 +11,13 @@ import {
   parametros, masa, simular, meteoFija, tramosSinteticos, velocidadTramo, velocidadRelativa, velocidadCruceroLegado, velocidadElegida,
   velocidadDeModoLegado, MODOS_LEGADO, DESPACIO_PCT, LIMITES_RELATIVA, LIMITES_MAXIMA,
 } from "../js/motor.js";
-import { evaluarTrayecto } from "../js/veredicto.js";
-import { calcularViaje, normalizarEntrada, ErrorCalculo } from "../js/calculo.js";
-import { guardadoDeFormulario, leerGuardado, CAMPOS_FORMULARIO, ATAJOS_VELOCIDAD, atajoPulsado, superaLimite } from "../js/formulario.js";
-import { leerArgumentos, entradaDeArgumentos, velocidadDeArgumentos } from "../cli/calcular.mjs";
-import { repartoVia, textoVelocidad, textosTrayecto, NB } from "../js/vista.js";
+import { simularEscenarios } from "../js/veredicto.js";
+import { obtenerViaje, evaluarViaje, ErrorCalculo } from "../js/calculo.js";
+import { validarAjustes, GENERAL_DEFECTO } from "../js/ajustes.js";
+import { guardadoDeFormulario, leerGuardado, CAMPOS_VIAJE, superaLimite } from "../js/formulario.js";
+import { leerArgumentos, entradaDeArgumentos, ajustesDeArgumentos, velocidadDeArgumentos } from "../cli/calcular.mjs";
+import { repartoVia, textoVelocidad, textosResultado, NB } from "../js/vista.js";
+import { ADVERSO } from "../js/contrato.js";
 import { instanteMadrid } from "../js/meteo.js";
 
 const aqui = dirname(fileURLToPath(import.meta.url));
@@ -75,11 +77,13 @@ for (const [nombre, rutaDe] of [["ruta sintética variada", variada], ["ruta rea
     }
   });
 
-  test(`equivalencia, ${nombre}: el veredicto (con su palanca) también coincide con el de antes`, () => {
+  test(`equivalencia, ${nombre}: los dos escenarios (previsto y exigente) coinciden con los de antes`, () => {
     const tramos = rutaDe();
     for (const [nuevo, antes] of [[{ relativa: 100 }, { crucero: 120 }], [{ relativa: 100, maxima: 100 }, { crucero: 100 }]]) {
-      const a = { tramos, P, meteo, salidaMs: SAL, soc0: 8, masaKg: masa(P), minimo: 10 };
-      assert.deepEqual(evaluarTrayecto({ ...a, velocidad: nuevo }), evaluarTrayecto({ ...a, ...antes }), JSON.stringify(nuevo));
+      const a = { tramos, P, meteo, salidaMs: SAL, soc0: 8, masaKg: masa(P) };
+      const e = simularEscenarios({ ...a, velocidad: nuevo });
+      assert.deepEqual(e.previsto, corre(tramos, { ...antes, soc0: 8 }), JSON.stringify(nuevo));
+      assert.deepEqual(e.exigente, corre(tramos, { ...antes, soc0: 8, dT: ADVERSO.dT, dVientoKmh: ADVERSO.dVientoKmh }), JSON.stringify(nuevo));
     }
   });
 }
@@ -229,7 +233,7 @@ test("palanca: velocidad × 0,9 en autovía y carretera, sin bajar de 30 km/h; l
 
 const base = (extra = {}) => ({ tramos: tramosSinteticos(150, { dhTotal: 120, rumbo: 90 }), P, meteo: meteoFija({ T: 8, v: 12, d: 70 }), salidaMs: SAL, soc0: 30, masaKg: masa(P), ...extra });
 
-test("palanca en el veredicto: equivale a ir con el 90 % de la velocidad elegida (y de la máxima)", () => {
+test("palanca en el motor: despacioPct 10 equivale a ir con el 90 % de la velocidad elegida (y de la máxima)", () => {
   // una autovía de 120 km/h: la palanca de cada ajuste = otro ajuste cuyo resultado se conoce por separado
   const casos = [
     [{ relativa: 100 }, { relativa: 90 }],
@@ -238,34 +242,13 @@ test("palanca en el veredicto: equivale a ir con el 90 % de la velocidad elegida
     [{ relativa: 100, maxima: 110 }, { relativa: 90, maxima: 99 }],
   ];
   for (const [elegida, equivalente] of casos) {
-    const r = evaluarTrayecto(base({ velocidad: elegida }));
-    assert.equal(r.veredicto, "necesaria", JSON.stringify(elegida));
-    const ref = evaluarTrayecto(base({ velocidad: equivalente }));
-    assert.equal(r.palancas.masDespacio.pct, 10);
-    assert.equal(r.palancas.masDespacio.menos, undefined, "ya no hay «km/h menos»");
-    cerca(r.palancas.masDespacio.socMinCentral, ref.central.socMin, JSON.stringify(elegida));
-    cerca(r.palancas.masDespacio.socMinAdverso, ref.adverso.socMin, JSON.stringify(elegida));
-    cerca(r.palancas.masDespacio.socFinCentral, ref.central.socFin, JSON.stringify(elegida));
-    assert.ok(r.palancas.masDespacio.socMinCentral > r.central.socMin);
-  }
-});
-
-test("palanca: solo se ofrece si cambia algún tramo", () => {
-  const sola = (tramos) => evaluarTrayecto(base({ tramos, soc0: 5, velocidad: { relativa: 100 } }));
-  assert.notEqual(sola(tramosSinteticos(150)).palancas.masDespacio, null);
-  assert.equal(sola(tramosSinteticos(150, { clase: "urbana", vEstimada: 40 })).palancas.masDespacio, null, "solo ciudad");
-  assert.equal(sola(tramosSinteticos(150, { v: 100 })).palancas.masDespacio, null, "velocidad fija");
-  const lentos = tramosSinteticos(150, { clase: "nacional" }).map((t) => ({ ...t, vLimite: 30 }));
-  assert.equal(sola(lentos).palancas.masDespacio, null, "todo a 30 km/h o menos: ya no baja más");
-  const mezcla = [...tramosSinteticos(75, { clase: "urbana" }), ...tramosSinteticos(75, { clase: "autopista" }).map((t) => ({ ...t, km0: t.km0 + 75 }))];
-  assert.notEqual(sola(mezcla).palancas.masDespacio, null, "con algún tramo de autovía");
-});
-
-test("la palanca se escribe «Yendo un 10 % más despacio en autovía y carretera», sea cual sea la velocidad", () => {
-  for (const velocidad of [{ relativa: 110 }, { relativa: 100, maxima: 100 }]) {
-    const r = evaluarTrayecto(base({ velocidad }));
-    const t = { id: "ida", de: { nombre: "A" }, a: { nombre: "B" }, salidaMs: SAL, km: 150, evaluacion: r, meteoFuente: "prevision", avisos: [] };
-    assert.match(sn(textosTrayecto(t).palancas.at(-1)), /^Yendo un 10 % más despacio en autovía y carretera, (llegas con \d+ %|no llegas, te faltaría \d+ %) \(/);
+    const r = simular(base({ velocidad: elegida }));
+    const palanca = simular(base({ velocidad: { ...elegida, despacioPct: DESPACIO_PCT } }));
+    const ref = simular(base({ velocidad: equivalente }));
+    cerca(palanca.socMin, ref.socMin, JSON.stringify(elegida));
+    cerca(palanca.socFin, ref.socFin, JSON.stringify(elegida));
+    cerca(palanca.kwh, ref.kwh, JSON.stringify(elegida));
+    assert.ok(palanca.socMin > r.socMin, "ir más despacio ayuda");
   }
 });
 
@@ -301,91 +284,58 @@ test("velocidadDeModoLegado: sin modo, un crucero suelto es «personalizado» (f
   assert.deepEqual(MODOS_LEGADO, ["ahorro", "normal", "rapido", "personalizado"]);
 });
 
-// ------------------------------------------------------------------------------------------ entrada de calcularViaje
+// ------------------------------------------------------------------------------------------ ajustes: velocidad relativa y máxima
 
 const A = { lat: 43.2627, lon: -2.9349, nombre: "Bilbao" };
 const B = { lat: 42.3407, lon: -3.7048, nombre: "Burgos" };
 const SALIDA = instanteMadrid("2026-11-28T08:00");
 const AHORA = Date.UTC(2026, 10, 27, 12, 0);
-const entrada = (extra = {}) => ({ origen: A, destino: B, idaYVuelta: false, salidaMs: SALIDA, soc0: 95, ocupantes: 0, equipajeKg: 50, minimo: 0, factorConsumo: 1, ...extra });
-const vel = (extra) => { const e = normalizarEntrada(entrada(extra), AHORA); return [e.velocidadRelativa, e.velocidadMaxima]; };
-const errorDe = (extra, patron) => assert.throws(() => normalizarEntrada(entrada(extra), AHORA), (e) => e instanceof ErrorCalculo && e.servicio === "entrada" && patron.test(e.mensaje), JSON.stringify(extra));
-
-test("normalizarEntrada: por defecto 100 % y sin máxima; no queda rastro de modo ni crucero", () => {
-  const e = normalizarEntrada(entrada(), AHORA);
-  assert.deepEqual([e.velocidadRelativa, e.velocidadMaxima], [100, null]);
-  assert.equal("modo" in e, false);
-  assert.equal("crucero" in e, false);
-  for (const vacio of [undefined, null, ""]) assert.deepEqual(vel({ velocidadRelativa: vacio, velocidadMaxima: vacio }), [100, null]);
+const ajustes = (viaje = {}) => ({
+  general: { coche: { P, factorConsumo: 1, cargaMaxKw: 150 }, ...GENERAL_DEFECTO },
+  viaje: { soc0: 95, salidaMs: SALIDA, vueltaMs: null, velocidadRelativa: 100, velocidadMaxima: null, minimo: 0, socVuelta: null, ocupantes: 0, equipajeKg: 50, ...viaje },
+  soloEsteViaje: {},
 });
+const errorDe = (viaje, patron) => assert.throws(() => validarAjustes(ajustes(viaje), { ahoraMs: AHORA }), (e) => e instanceof ErrorCalculo && e.servicio === "entrada" && patron.test(e.mensaje), JSON.stringify(viaje));
+const valido = (viaje) => validarAjustes(ajustes(viaje), { ahoraMs: AHORA });
 
-test("normalizarEntrada: rangos de la velocidad relativa (50-150 %, con decimales) y de la máxima (30-200 km/h, opcional)", () => {
+test("validarAjustes: rangos de la velocidad relativa (50-150 %, con decimales) y de la máxima (30-200 km/h, opcional)", () => {
   assert.deepEqual(LIMITES_RELATIVA, [50, 150]);
   assert.deepEqual(LIMITES_MAXIMA, [30, 200]);
-  assert.deepEqual(vel({ velocidadRelativa: 50 }), [50, null]);
-  assert.deepEqual(vel({ velocidadRelativa: 150 }), [150, null]);
-  assert.deepEqual(vel({ velocidadRelativa: 92.5 }), [92.5, null]);
-  assert.deepEqual(vel({ velocidadMaxima: 30 }), [100, 30]);
-  assert.deepEqual(vel({ velocidadMaxima: 200 }), [100, 200]);
-  assert.deepEqual(vel({ velocidadRelativa: 90, velocidadMaxima: 110.5 }), [90, 110.5]);
+  for (const x of [50, 150, 92.5, 100]) valido({ velocidadRelativa: x });
+  for (const x of [30, 200, 110.5]) valido({ velocidadMaxima: x });
+  for (const vacio of [null, undefined, ""]) valido({ velocidadMaxima: vacio });
   for (const x of [49.9, 0, 150.1, 200, -10, NaN, "abc"]) errorDe({ velocidadRelativa: x }, /Velocidad relativa: pon un número entre 50 y 150/);
   for (const x of [29.9, 0, 200.1, 300, NaN, "abc"]) errorDe({ velocidadMaxima: x }, /Velocidad máxima: pon un número entre 30 y 200/);
-});
-
-test("normalizarEntrada, entrada legado: modo y crucero se convierten con la misma migración (cada caso)", () => {
-  assert.deepEqual(vel({}), [100, null]);
-  assert.deepEqual(vel({ modo: "normal" }), [100, null]);
-  assert.deepEqual(vel({ modo: "ahorro" }), [92, null]);
-  assert.deepEqual(vel({ modo: "rapido" }), [108, null]);
-  assert.deepEqual(vel({ modo: "personalizado", crucero: 110 }), [100, 110]);
-  assert.deepEqual(vel({ modo: "personalizado", crucero: 130 }), [108, null]);
-  assert.deepEqual(vel({ crucero: 110 }), [100, 110], "un crucero suelto es personalizado");
-  assert.deepEqual(vel({ crucero: 150 }), [125, null]);
-  assert.deepEqual(vel({ modo: "ahorro", crucero: 0 }), [92, null], "un crucero absurdo no estorba fuera de personalizado");
-  assert.deepEqual(vel({ modo: "turbo" }), [100, null], "un modo desconocido no falla: valores por defecto");
-  assert.deepEqual(vel({ modo: "personalizado" }), [100, null]);
-  // lo que da la migración se valida como la entrada nueva
-  errorDe({ crucero: 0 }, /Velocidad máxima/);
-  errorDe({ modo: "personalizado", crucero: 20 }, /Velocidad máxima/);
-  errorDe({ crucero: 200 }, /Velocidad relativa/);
-});
-
-test("normalizarEntrada: si llegan campos nuevos y legado, mandan los nuevos", () => {
-  assert.deepEqual(vel({ velocidadRelativa: 90, modo: "rapido", crucero: 130 }), [90, null]);
-  assert.deepEqual(vel({ velocidadMaxima: 100, modo: "ahorro" }), [100, 100]);
-  assert.deepEqual(vel({ velocidadRelativa: 95, velocidadMaxima: "", crucero: 110 }), [95, null]);
 });
 
 function falsas() {
   const obtenerTrayecto = async () => ({ tramos: mixta(), km: 45, puntos: [[0, 0], [1, 1]], sinLimiteKm: 0, avisos: [] });
   const obtenerMeteo = async () => meteoFija({ T: 8 });
-  return { P, obtenerTrayecto, obtenerMeteo, ahoraMs: AHORA, cache: null };
+  return { obtenerTrayecto, obtenerMeteo, ahoraMs: AHORA, cache: null };
 }
+const ENTRADA_RED = { origen: A, destino: B, por: [], idaYVuelta: false, salidaMs: SALIDA, vueltaMs: null, meteoManual: null };
 
-test("calcularViaje usa la velocidad elegida (velocidades por tramo) y el trayecto lleva su reparto por vía", async () => {
-  const por = async (extra) => (await calcularViaje(entrada(extra), falsas()));
-  const v = async (extra) => vs((await por(extra)).trayectos[0].evaluacion.central);
-  cercanos(await v({ velocidadRelativa: 90 }), [45, 81, 108]);
-  cercanos(await v({}), [45, 90, 120]);
-  cercanos(await v({ velocidadRelativa: 110 }), [45, 99, 132]);
-  cercanos(await v({ velocidadRelativa: 100, velocidadMaxima: 110 }), [45, 90, 110]);
-  cercanos(await v({ crucero: 110 }), [45, 90, 110], "entrada legado");
-  cercanos(await v({ modo: "rapido" }), [45, 97.2, 129.6], "rápido = 108 %");
-  const viaje = await por({ velocidadRelativa: 90, velocidadMaxima: 100 });
-  assert.equal(viaje.entrada.velocidadRelativa, 90);
-  assert.equal(viaje.entrada.velocidadMaxima, 100);
-  assert.equal(sn(textosTrayecto(viaje.trayectos[0]).reparto), "20 km de autovía · 20 de carretera · 5 de ciudad");
+test("evaluarViaje usa la velocidad elegida (velocidades por tramo) y el reparto por vía sale de los tramos de la ruta", async () => {
+  const obtenido = await obtenerViaje(ENTRADA_RED, falsas());
+  const v = (viaje) => vs(evaluarViaje(obtenido, ajustes(viaje)).trayectos[0].sim.previsto);
+  cercanos(v({ velocidadRelativa: 90 }), [45, 81, 108]);
+  cercanos(v({}), [45, 90, 120]);
+  cercanos(v({ velocidadRelativa: 110 }), [45, 99, 132]);
+  cercanos(v({ velocidadRelativa: 100, velocidadMaxima: 110 }), [45, 90, 110]);
+  const r = evaluarViaje(obtenido, ajustes({ velocidadRelativa: 90, velocidadMaxima: 100 })).trayectos[0];
+  assert.equal(sn(textosResultado(r, { velocidadRelativa: 90, velocidadMaxima: 100 }, { tramos: obtenido.trayectos[0].ruta.tramos }).reparto), "20 km de autovía · 20 de carretera · 5 de ciudad");
 });
 
 // ------------------------------------------------------------------------------------------ guardado del formulario
 
-const CAMPOS = ["bateria", "velocidad-relativa", "velocidad-maxima"];
+// Los campos que guardaba el formulario de antes de las preferencias de carga en la configuración general (para probar la migración de lo ya guardado)
+const CAMPOS = [...CAMPOS_VIAJE, "pago", "potencia-min", "tomas-min", "menos-paradas"];
 const OPC = { campos: CAMPOS, minFecha: "2026-11-27" };
 const leido = (valores) => leerGuardado({ v: 1, valores }, OPC).valores;
 
 test("formulario: los campos guardados son velocidad-relativa y velocidad-maxima (ya no modo ni crucero)", () => {
-  assert.ok(CAMPOS_FORMULARIO.includes("velocidad-relativa") && CAMPOS_FORMULARIO.includes("velocidad-maxima"));
-  assert.ok(!CAMPOS_FORMULARIO.includes("modo") && !CAMPOS_FORMULARIO.includes("crucero"));
+  assert.ok(CAMPOS_VIAJE.includes("velocidad-relativa") && CAMPOS_VIAJE.includes("velocidad-maxima"));
+  assert.ok(!CAMPOS_VIAJE.includes("modo") && !CAMPOS_VIAJE.includes("crucero"));
 });
 
 test("formulario: se guarda y se restaura la velocidad relativa y la máxima (también la máxima vacía)", () => {
@@ -426,12 +376,7 @@ test("formulario: si trae campos nuevos, mandan sobre los antiguos; sin los camp
   assert.deepEqual(leerGuardado({ v: 1, valores: { bateria: "80", modo: "rapido" } }, { campos: ["bateria"], minFecha: "2026-11-27" }).valores, { bateria: "80" });
 });
 
-test("atajos de velocidad relativa: 90, 100 y 110 %, el botón pulsado es el que coincide con el campo; el aviso, solo por encima de 100 %", () => {
-  assert.deepEqual(ATAJOS_VELOCIDAD, [90, 100, 110]);
-  assert.equal(atajoPulsado("100"), 100);
-  assert.equal(atajoPulsado(" 90 "), 90);
-  assert.equal(atajoPulsado("110,0"), 110);
-  for (const otro of ["", "95", "92,5", "abc", "1100", null, undefined]) assert.equal(atajoPulsado(otro), null, String(otro));
+test("el aviso de superar el límite sale solo por encima de 100 % (y ya no hay atajos de velocidad en el código)", () => {
   assert.equal(superaLimite("100"), false);
   assert.equal(superaLimite("90"), false);
   assert.equal(superaLimite("100,5"), true);
@@ -441,17 +386,23 @@ test("atajos de velocidad relativa: 90, 100 y 110 %, el botón pulsado es el que
 
 // ------------------------------------------------------------------------------------------ la página (index.html)
 
-test("página: campo «Velocidad relativa» (%), tres atajos, campo «Velocidad máxima» (km/h, opcional) y la ayuda exacta", () => {
+test("página: «Velocidad» (campo %) en la franja, sin botones de velocidad; «Más ajustes» sin «Cómo conduces» y con «Velocidad máxima» (km/h, opcional)", () => {
   const html = leer("index.html");
-  assert.match(html, /<label for="velocidad-relativa">Velocidad relativa<\/label>/);
-  assert.match(html, /<input id="velocidad-relativa" inputmode="decimal" value="100"[^>]*><span class="unidad" aria-hidden="true">%<\/span>/);
-  assert.match(html, /<label for="velocidad-maxima">Velocidad máxima <span class="opcional">\(opcional\)<\/span><\/label>/);
-  assert.match(html, /<input id="velocidad-maxima" inputmode="decimal"(?![^>]*value=)[^>]*><span class="unidad" aria-hidden="true">km\/h<\/span>/);
-  const botones = [...html.matchAll(/<button type="button" class="atajo" data-velocidad="(\d+)" aria-pressed="(true|false)">(\d+) %<\/button>/g)];
-  assert.deepEqual(botones.map((b) => Number(b[1])), ATAJOS_VELOCIDAD);
-  assert.deepEqual(botones.map((b) => b[3]), ["90", "100", "110"]);
-  assert.deepEqual(botones.map((b) => b[2]), ["false", "true", "false"], "con el 100 % de por defecto, pulsado el de 100");
-  assert.ok(html.includes("100 % = al límite de cada tramo, respetando todas las señales; 90 % = un 10 % por debajo; 110 % = un 10 % por encima. En ciudad no cambia: la velocidad habitual de cada calle, sin pasar del límite. La velocidad máxima no se supera aunque el límite lo permita."));
+  const franja = html.slice(html.indexOf('<section id="franja"'), html.indexOf('<details id="mas-ajustes"'));
+  const mas = html.slice(html.indexOf('<details id="mas-ajustes"'), html.indexOf("</details>", html.indexOf('<details id="mas-ajustes"')));
+  assert.match(franja, /<label for="velocidad-relativa">Velocidad<\/label>/);
+  assert.match(franja, /<input id="velocidad-relativa" inputmode="decimal" value="100"[^>]*><span class="unidad" aria-hidden="true">%<\/span>/);
+  assert.ok(franja.includes("% del límite de cada vía: 100 = al límite"));
+  assert.ok(franja.includes('id="tiempo-previsto"') && franja.includes('id="tiempo-exigente"'), "el pronóstico del tiempo sigue en la franja");
+  assert.ok(!/data-velocidad|atajos-velocidad|etiqueta-velocidad/.test(html), "ningún botón de velocidad");
+  assert.equal([...html.matchAll(/id="velocidad-relativa"/g)].length, 1, "un solo campo de velocidad relativa");
+  assert.ok(!mas.includes("velocidad-relativa") && !mas.includes("Velocidad relativa"), "«Más ajustes» no repite el campo");
+  assert.ok(!html.includes("Cómo conduces"));
+  assert.match(mas, /<label for="velocidad-maxima">Velocidad máxima <span class="opcional">\(opcional\)<\/span><\/label>/);
+  assert.match(mas, /<input id="velocidad-maxima" inputmode="decimal"(?![^>]*value=)[^>]*><span class="unidad" aria-hidden="true">km\/h<\/span>/);
+  for (const m of ["atajosVelocidad", "ATAJOS_VELOCIDAD", "atajoPulsado", "data-velocidad"]) {
+    assert.ok(!leer("js", "app.js").includes(m) && !leer("js", "formulario.js").includes(m), m);
+  }
 });
 
 test("página: ni la página ni la línea de órdenes nombran los modos de antes ni el crucero", () => {
@@ -501,9 +452,10 @@ test("CLI: --velocidad (% del límite) y --maxima (km/h); sin ellos, 100 % y sin
   assert.throws(() => ent("--maxima", "29"), /--maxima: pon un número entre 30 y 200/);
   assert.throws(() => ent("--maxima", "201"), /--maxima/);
   assert.throws(() => ent("--velocidad", "rápido"), /no es un número/);
-  // la entrada que sale vale para calcularViaje
-  const n = normalizarEntrada({ ...a, salidaMs: SALIDA }, AHORA);
-  assert.deepEqual([n.velocidadRelativa, n.velocidadMaxima], [90, 110]);
+  // la entrada que sale vale para los ajustes del viaje
+  const { ajustes: aj } = ajustesDeArgumentos(leerArgumentos([...CLI, "--velocidad", "90", "--maxima", "110"]));
+  assert.deepEqual([aj.viaje.velocidadRelativa, aj.viaje.velocidadMaxima], [90, 110]);
+  validarAjustes(aj, { ahoraMs: AHORA });
 });
 
 test("CLI: --modo y --crucero ya no existen: error de una línea que nombra los flags nuevos y la equivalencia", () => {
@@ -548,9 +500,3 @@ test("repartoVia: la suma de los km redondeados es el total del trayecto ± el r
   assert.equal(sn(repartoVia(raros)), "10 km de autovía · 10 de carretera · 10 de ciudad");
 });
 
-test("textosTrayecto lleva el reparto por vía", () => {
-  const tramos = mixta();
-  const r = evaluarTrayecto(base({ tramos, soc0: 95, velocidad: { relativa: 100 } }));
-  const t = { id: "ida", de: { nombre: "A" }, a: { nombre: "B" }, salidaMs: SAL, km: 45, tramos, evaluacion: r, meteoFuente: "prevision", avisos: [] };
-  assert.equal(sn(textosTrayecto(t).reparto), "20 km de autovía · 20 de carretera · 5 de ciudad");
-});

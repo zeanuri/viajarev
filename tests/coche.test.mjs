@@ -9,8 +9,7 @@ import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { PREFIJO } from "../js/contrato.js";
 import { parametros, tramosSinteticos, simular, meteoFija, masa } from "../js/motor.js";
-import { calcularViaje, normalizarEntrada, planificarViaje } from "../js/calculo.js";
-import { evaluarTrayecto } from "../js/veredicto.js";
+import { obtenerViaje, evaluarViaje } from "../js/calculo.js";
 import { minutosCarga, potenciaCarga, puntosCurva } from "../js/carga.js";
 import { instanteMadrid } from "../js/meteo.js";
 import {
@@ -211,18 +210,19 @@ function viajeLlano(km = 250) {
   return { tramos, P, velocidad: { relativa: 100, maxima: 100 }, meteo: meteoFija({ T: 10 }), salidaMs: SALIDA, soc0: 95, masaKg: masa(P) };
 }
 
-test("con batería 50 el mismo trayecto gasta más % (proporcional a 72/50) y el veredicto sale coherente", () => {
-  const base = evaluarTrayecto(viajeLlano());
-  const chica = evaluarTrayecto({ ...viajeLlano(), P: aplicarCoche(P, { ...cocheDefecto(P), bateriaKwh: 50 }) });
+test("con batería 50 el mismo trayecto gasta más % (proporcional a 72/50) y el estado sale coherente", async () => {
+  const o = await obtenerViaje(entrada(), deps());
+  const base = evaluarViaje(o, ajustes(P)).trayectos[0];
+  const chica = evaluarViaje(o, ajustes(aplicarCoche(P, { ...cocheDefecto(P), bateriaKwh: 50 }))).trayectos[0];
   // la energía en kWh es la misma; el % gastado, 72/50 veces mayor
-  cerca(chica.central.kwh, base.central.kwh, 1e-9);
-  cerca(95 - chica.central.socFin, (95 - base.central.socFin) * (72 / 50), 1e-9);
-  cerca(95 - chica.adverso.socFin, (95 - base.adverso.socFin) * (72 / 50), 1e-9);
-  assert.ok(chica.central.socFin < base.central.socFin);
-  // con 72 kWh llega con margen; con 50 baja del 10 % en el camino: carga necesaria, y el hueco coincide con lo que falta
-  assert.equal(base.veredicto, "sin_carga");
-  assert.equal(chica.veredicto, "necesaria");
-  cerca(chica.hueco, 10 - chica.central.socMin, 1e-9);
+  cerca(chica.sim.previsto.kwh, base.sim.previsto.kwh, 1e-9);
+  cerca(95 - chica.sim.previsto.socFin, (95 - base.sim.previsto.socFin) * (72 / 50), 1e-9);
+  cerca(95 - chica.sim.exigente.socFin, (95 - base.sim.exigente.socFin) * (72 / 50), 1e-9);
+  assert.ok(chica.sim.previsto.socFin < base.sim.previsto.socFin);
+  // con 72 kWh llega con margen; con 50 baja del margen en el camino (sin datos de carga: «fallo_datos», es decir, ya no llega sin parar)
+  assert.equal(base.estado, "sin_parar");
+  assert.notEqual(chica.estado, "sin_parar");
+  assert.ok(chica.sim.previsto.socMin < chica.margen);
 });
 
 test("el factor de consumo de la ficha llega al motor: con 1 es exactamente el de antes; con 1,1 gasta un 10 % más en tracción", () => {
@@ -231,35 +231,37 @@ test("el factor de consumo de la ficha llega al motor: con 1 es exactamente el d
   cerca(sim({ factorConsumo: 1.1 }).kwh, sim({}).kwh * 1.1, 1e-9);
 });
 
-function falsas({ km = 250 } = {}) {
-  const obtenerTrayecto = async (origen, destino) => ({
-    tramos: tramosSinteticos(km, { clase: "autopista", v: 100 }).map((t, i, l) => ({ ...t, lat: 43 - (i / l.length) * 2.5, lon: -3 })),
-    km, puntos: [[origen.lat, origen.lon], [destino.lat, destino.lon]], sinLimiteKm: 0, avisos: [],
-  });
-  const obtenerMeteo = async () => meteoFija({ T: 10 });
-  return (Pcoche) => ({ P: Pcoche, obtenerTrayecto, obtenerMeteo, ahoraMs: AHORA, cache: null });
-}
-const entrada = (extra = {}) => ({ origen: A, destino: B, idaYVuelta: false, salidaMs: SALIDA, soc0: 95, modo: "normal", ocupantes: 0, equipajeKg: 50, minimo: 0, ...extra });
+// Trayecto llano de 250 km a 100 km/h con 10 °C hacia el sur sobre un meridiano (para poder poner cargadores a cada km)
+const trayectoLlano = (km = 250) => tramosSinteticos(km, { clase: "autopista", v: 100 }).map((t) => ({ ...t, lat: 43 - (t.km0 + t.L / 2000) / 111.195, lon: -3 }));
+const deps = ({ km = 250, datosCarga } = {}) => ({
+  obtenerTrayecto: async (origen, destino) => ({ tramos: trayectoLlano(km), km, puntos: [[origen.lat, origen.lon], [destino.lat, destino.lon]], sinLimiteKm: 0, avisos: [] }),
+  obtenerMeteo: async () => meteoFija({ T: 10 }), ahoraMs: AHORA, cache: null, ...(datosCarga ? { datosCarga } : {}),
+});
+const entrada = (extra = {}) => ({ origen: A, destino: B, idaYVuelta: false, salidaMs: SALIDA, ...extra });
+/** Los ajustes de un viaje con la ficha dada: `P` ya con la batería aplicada y los números de la ficha en `coche`. */
+const ajustes = (Pcoche, coche = {}, viaje = {}) => ({
+  general: { coche: { P: Pcoche, factorConsumo: 1, cargaMaxKw: 150, ...coche } },
+  viaje: { soc0: 95, salidaMs: SALIDA, vueltaMs: null, velocidadRelativa: 100, velocidadMaxima: null, minimo: 0, socVuelta: null, ocupantes: 0, equipajeKg: 50, ...viaje },
+  soloEsteViaje: {},
+});
 
-test("calcularViaje con la ficha: batería y consumo de referencia cambian el resultado; la entrada lleva el nombre solo para el texto", async () => {
-  const deps = falsas();
-  const base = await calcularViaje(entrada(), deps(P));
-  const chica = await calcularViaje(entrada({ factorConsumo: 1.1, coche: "  Mi   coche " }), deps(aplicarCoche(P, { ...cocheDefecto(P), bateriaKwh: 56 })));
-  assert.equal(base.entrada.coche, null);
-  assert.equal(chica.entrada.coche, "Mi coche");
-  assert.equal(chica.entrada.factorConsumo, 1.1);
-  assert.equal(base.entrada.consumoRef, null, "sin consumo de referencia en la entrada, null");
-  // el consumo de referencia atraviesa calcularViaje y la línea del resultado lo dice (si se perdiera, textoCoche daría null en silencio)
-  const con = await calcularViaje(entrada({ factorConsumo: 198 / 180, consumoRef: 198, coche: "Mi coche" }), deps(P));
-  assert.equal(con.entrada.consumoRef, 198);
-  assert.equal(textoCoche(con.entrada), "Coche: Mi coche, consumo de referencia 198 Wh/km.");
-  assert.equal(textoCoche(base.entrada), null);
-  const b = base.trayectos[0].evaluacion.central, c = chica.trayectos[0].evaluacion.central;
+test("evaluarViaje con la ficha: batería y consumo de referencia cambian el resultado; el nombre y la referencia viajan en los ajustes solo para el texto", async () => {
+  const o = await obtenerViaje(entrada(), deps());
+  const base = evaluarViaje(o, ajustes(P));
+  const chica = evaluarViaje(o, ajustes(aplicarCoche(P, { ...cocheDefecto(P), bateriaKwh: 56 }), { factorConsumo: 1.1, nombre: "Mi coche" }));
+  assert.equal(base.ajustes.nombre, null);
+  assert.equal(chica.ajustes.nombre, "Mi coche");
+  assert.equal(chica.ajustes.factorConsumo, 1.1);
+  assert.equal(base.ajustes.consumoRef, null, "sin consumo de referencia en la ficha, null");
+  // el consumo de referencia atraviesa evaluarViaje y la línea del resultado lo dice (si se perdiera, textoCoche daría null en silencio)
+  const con = evaluarViaje(o, ajustes(P, { factorConsumo: 198 / 180, consumoRef: 198, nombre: "Mi coche" }));
+  assert.equal(con.ajustes.consumoRef, 198);
+  const texto = (ev) => textoCoche({ coche: ev.ajustes.nombre, factorConsumo: ev.ajustes.factorConsumo, consumoRef: ev.ajustes.consumoRef });
+  assert.equal(texto(con), "Coche: Mi coche, consumo de referencia 198 Wh/km.");
+  assert.equal(texto(base), null);
+  const b = base.trayectos[0].sim.previsto, c = chica.trayectos[0].sim.previsto;
   cerca(c.kwh, b.kwh * 1.1, b.kwh * 1e-9);
   cerca(95 - c.socFin, ((95 - b.socFin) * 1.1 * 72) / 56, 1e-9);
-  // la entrada normaliza el nombre
-  assert.equal(normalizarEntrada({ ...entrada(), coche: 7 }, AHORA).coche, null);
-  assert.equal(normalizarEntrada({ ...entrada(), coche: "   " }, AHORA).coche, null);
 });
 
 // ------------------------------------------------------------------------------------------------ la curva escalada
@@ -304,41 +306,35 @@ test("después de escalar, el tope del cargador sigue mandando", () => {
   assert.equal(potenciaCarga(puntosCurva(escalarCurva(CURVA, 400)), 150, 15), 150);
 });
 
-// Viaje de 250 km llano con cargadores de 150 kW cada 40 km, para comparar planes
-function viajeConCargadores(P2) {
-  const tramos = tramosSinteticos(250, { clase: "autopista", v: 100 }).map((t) => ({ ...t, lat: 43 - (t.km0 + t.L / 2000) / 111.195, lon: -3 }));
-  const sinPrecios = { toyota_go: null, toyota_active: null, toyota_activeplus: null, zunder_app: null, tesla_app: null };
-  const cargadores = [60, 100, 140, 180, 220].map((km) => ({
-    id: `c${km}`, nombre: `Cargador ${km}`, operador: "Prueba", lat: 43 - km / 111.195, lon: -3, via: "x", potenciaKw: 350, tomasCc: 4, precios: { ...sinPrecios, toyota_go: 0.6 },
-  }));
-  const central = simular({ tramos, P: P2, velocidad: { relativa: 100 }, meteo: meteoFija({ T: 10 }), salidaMs: SALIDA, soc0: 60, masaKg: masa(P) });
-  const viaje = { entrada: { minimo: 0 }, trayectos: [{ id: "ida", tramos, km: 250, evaluacion: { central } }] };
-  return { viaje, cargadores };
+// Viaje de 250 km llano con cargadores de 350 kW cada 40 km y salida al 60 %, para comparar planes de la ficha
+const sinPrecios = { toyota_go: null, toyota_active: null, toyota_activeplus: null, zunder_app: null, tesla_app: null, directo: null };
+const CARGADORES = [60, 100, 140, 180, 220].map((km) => ({
+  id: `c${km}`, nombre: `Cargador ${km}`, operador: "Prueba", lat: 43 - km / 111.195, lon: -3, via: "x", potenciaKw: 350, tomasCc: 4, precios: { ...sinPrecios, directo: 0.6 },
+}));
+const DATOS = { cargadores: CARGADORES, curva: CURVA, censo: [], festivos: new Set() };
+async function planDe(Pcoche, cargaMaxKw) {
+  const o = await obtenerViaje(entrada(), deps({ datosCarga: DATOS }));
+  return evaluarViaje(o, ajustes(Pcoche, { cargaMaxKw }, { soc0: 60 })).trayectos[0];
 }
 
-test("con los valores por defecto el plan de carga es exactamente el de antes (la ficha del C-HR+ no cambia ninguna cifra)", () => {
-  const { viaje, cargadores } = viajeConCargadores(P);
-  const antes = planificarViaje(viaje, { cargadores, curva: CURVA, P }, { pago: "toyota_go" });
-  assert.ok(antes.ida.paradas.length >= 1, "el caso lleva paradas");
+test("con los valores por defecto el plan de carga es exactamente el de antes (la ficha del C-HR+ no cambia ninguna cifra)", async () => {
+  const antes = await planDe(P, 150);
+  assert.equal(antes.estado, "con_paradas");
+  assert.ok(antes.paradas.length >= 1, "el caso lleva paradas");
   const coche = cocheDefecto(P);
-  const ahora = planificarViaje(viaje, { cargadores, curva: CURVA, P: aplicarCoche(P, coche), cargaMaxKw: coche.cargaMaxKw }, { pago: "toyota_go" });
+  const ahora = await planDe(aplicarCoche(P, coche), coche.cargaMaxKw);
   assert.deepEqual(ahora, antes);
 });
 
-test("planificarViaje con 300 kW de carga máxima: se carga más rápido (la curva escalada); con 100 kW, más lento", () => {
-  const { viaje, cargadores } = viajeConCargadores(P);
-  const plan = (kw) => planificarViaje(viaje, { cargadores, curva: CURVA, P, cargaMaxKw: kw }, { pago: "toyota_go" }).ida;
-  const normal = plan(150), rapido = plan(300), lento = plan(100);
-  assert.ok(rapido.minutosCargar < normal.minutosCargar, `${rapido.minutosCargar} < ${normal.minutosCargar}`);
-  assert.ok(lento.minutosCargar > normal.minutosCargar, `${lento.minutosCargar} > ${normal.minutosCargar}`);
+test("evaluarViaje con 300 kW de carga máxima: se carga más rápido (la curva escalada); con 100 kW, más lento", async () => {
+  const normal = await planDe(P, 150), rapido = await planDe(P, 300), lento = await planDe(P, 100);
+  assert.ok(rapido.tiempos.cargarMin < normal.tiempos.cargarMin, `${rapido.tiempos.cargarMin} < ${normal.tiempos.cargarMin}`);
+  assert.ok(lento.tiempos.cargarMin > normal.tiempos.cargarMin, `${lento.tiempos.cargarMin} > ${normal.tiempos.cargarMin}`);
 });
 
-test("planificarViaje con la batería de la ficha: el % con paradas se reconstruye con esa batería", () => {
-  const coche = { ...cocheDefecto(P), bateriaKwh: 50 };
-  const P50 = aplicarCoche(P, coche);
-  const { viaje, cargadores } = viajeConCargadores(P50);
-  const estado = planificarViaje(viaje, { cargadores, curva: CURVA, P: P50, cargaMaxKw: 150 }, { pago: "toyota_go" });
-  const plan = estado.ida;
+test("evaluarViaje con la batería de la ficha: el % con paradas se reconstruye con esa batería", async () => {
+  const P50 = aplicarCoche(P, { ...cocheDefecto(P), bateriaKwh: 50 });
+  const plan = await planDe(P50, 150);
   assert.ok(plan.paradas.length >= 1);
   const p = plan.paradas[0];
   cerca(p.kwhBateria, ((p.salePct - p.llegaPct) * 50) / 100, 1e-9, "kWh con la batería de la ficha");

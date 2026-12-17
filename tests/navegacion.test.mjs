@@ -5,9 +5,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
-import { parametros, tramosSinteticos, meteoFija, masa } from "../js/motor.js";
-import { evaluarViaje } from "../js/veredicto.js";
-import { planificarViaje, cambiarParadaViaje, alternativasViaje } from "../js/calculo.js";
+import { parametros, tramosSinteticos, meteoFija } from "../js/motor.js";
+import { evaluarViaje, alternativasDeParada } from "../js/calculo.js";
 import {
   MAX_PARADAS_GOOGLE, TEXTO_GOOGLE, FRASE_PRIVACIDAD_NAVEGACION, nombreCorto, puntosDelRecorrido, tramosGoogleMaps, urlGoogleMaps, navegacionDelTrayecto,
 } from "../js/navegacion.js";
@@ -21,7 +20,7 @@ const CURVA = leer("datos/curva_carga.json");
 const SAL = Date.UTC(2026, 11, 1, 8, 0);
 const KM_GRADO = 111.195;
 const meteo = meteoFija({ T: 8, v: 0, d: 0, p: 0 });
-const sinPrecios = { toyota_go: null, toyota_active: null, toyota_activeplus: null, zunder_app: null, tesla_app: null };
+const sinPrecios = { toyota_go: null, toyota_active: null, toyota_activeplus: null, zunder_app: null, tesla_app: null, directo: null };
 
 // ---- URL
 
@@ -133,8 +132,10 @@ test("un trayecto sin paradas da un solo botón: origen y destino", () => {
   assert.equal(urlGoogleMaps(t[0]), "https://www.google.com/maps/dir/?api=1&origin=43.26301,-2.93499&destination=36.52000,-6.28000&travelmode=driving");
 });
 
-// ---- con un plan real (planificarViaje) y tras «Cambiar»
+// ---- con un plan real (evaluarViaje, Plan 02) y tras «Cambiar»
 
+const DIA = 86_400_000;
+const SAL20 = Date.UTC(2026, 11, 20, 8, 0);
 function ruta(km, hacia = 1) {
   return tramosSinteticos(km, { v: 100 }).map((t) => {
     const medio = t.km0 + t.L / 2000;
@@ -142,55 +143,63 @@ function ruta(km, hacia = 1) {
   });
 }
 const cargador = (id, km) => ({
-  id, nombre: `Cargador ${id}`, operador: "Prueba", lat: 40 + km / KM_GRADO, lon: -3, via: "prueba", potenciaKw: 350, tomasCc: 4, precios: { ...sinPrecios, toyota_go: 0.6 },
+  id, nombre: `Cargador ${id}`, operador: "Prueba", lat: 40 + km / KM_GRADO, lon: -3, via: "prueba", potenciaKw: 350, tomasCc: 4, precios: { ...sinPrecios, directo: 0.6 },
 });
 
 test("con un plan real: el botón sigue al plan, también después de «Cambiar»", () => {
   const km = 380;
-  const comun = { P, crucero: 100, meteo, salidaMs: SAL, masaKg: masa(P), minimo: 20 };
-  const tIda = ruta(km, 1), tVuelta = ruta(km, -1);
-  const ev = evaluarViaje({ ida: { ...comun, tramos: tIda, soc0: 90 }, vuelta: { ...comun, tramos: tVuelta, soc0: 0 } });
-  const fin = { nombre: "Fin", lat: 40 + km / KM_GRADO, lon: -3 };
   const ini = { nombre: "Ini", lat: 40, lon: -3 };
+  const fin = { nombre: "Fin", lat: 40 + km / KM_GRADO, lon: -3 };
   const pasando = lugar(150, "Pasando");
-  const viaje = {
-    entrada: { minimo: 20 },
-    trayectos: [
-      { id: "ida", de: ini, a: fin, por: [pasando], salidaMs: SAL, km, tramos: tIda, puntos: tIda.map((t) => [t.lat, t.lon]), evaluacion: { ...ev.ida, central: ev.ida.adverso } },
-      { id: "vuelta", de: fin, a: ini, por: [], salidaMs: SAL, km, tramos: tVuelta, puntos: tVuelta.map((t) => [t.lat, t.lon]), evaluacion: { ...ev.vuelta, central: ev.vuelta.adverso } },
-    ],
-  };
+  const tIda = ruta(km, 1), tVuelta = ruta(km, -1);
+  const trayecto = (id, de, a, por, tramos, salidaMs) => ({
+    id, de, a, por, clave: id, ruta: { tramos, km, puntos: tramos.map((t) => [t.lat, t.lon]), sinLimiteKm: 0, avisos: [] },
+    meteo, fuente: "manual", orientativo: false, salidaMs,
+  });
   const cargadores = [cargador("a", 60), cargador("b", 100), cargador("c", 190), cargador("d", 250), cargador("e", 300)];
-  const datos = { cargadores, curva: CURVA, P };
-  const estado = planificarViaje(viaje, datos, { pago: "toyota_go" });
-  assert.ok(estado.ida.paradas.length >= 1, "la ida necesita carga");
-  const [ida, vuelta] = viaje.trayectos;
-  const antes = navegacionDelTrayecto(ida, estado.ida);
+  const obtenido = {
+    secuencia: null, ahoraMs: SAL20 - DIA,
+    entrada: { origen: ini, destino: fin, por: [pasando], idaYVuelta: true, salidaMs: SAL20, vueltaMs: SAL20 + 8 * 3_600_000, meteoManual: { T: 8, v: 0, d: 0, p: 0 } },
+    trayectos: [trayecto("ida", ini, fin, [pasando], tIda, SAL20), trayecto("vuelta", fin, ini, [], tVuelta, SAL20 + 8 * 3_600_000)],
+    datosCarga: { cargadores, curva: CURVA, censo: [], festivos: new Set() }, errorDatos: null,
+  };
+  const ajustes = {
+    general: { coche: { P, factorConsumo: 1, cargaMaxKw: 150 }, margen: 10, potenciaMin: 50, tomasMin: 2, menosParadas: "rapido" },
+    viaje: { soc0: 90, salidaMs: SAL20, vueltaMs: SAL20 + 8 * 3_600_000, velocidadRelativa: 100, velocidadMaxima: null, minimo: 20, socVuelta: null, ocupantes: 0, equipajeKg: 50 },
+    soloEsteViaje: {},
+  };
+  const ev = evaluarViaje(obtenido, ajustes);
+  const [r0, r1] = ev.trayectos;
+  assert.equal(r0.estado, "con_paradas", "la ida necesita carga");
+  const delTrayecto = (r, t) => ({ de: r.de, a: r.a, por: t.por, puntos: t.ruta.puntos });
+  const ida = delTrayecto(r0, obtenido.trayectos[0]);
+  const antes = navegacionDelTrayecto(ida, r0);
   const nombres = (plan, tr) => puntosDelRecorrido(tr, plan).map((p) => p.nombre);
   // el «Pasando por» queda entre las paradas por su km, no al final
-  const orden = nombres(estado.ida, ida);
+  const orden = nombres(r0, ida);
   assert.ok(orden.includes("Pasando"));
-  const kmDe = (n) => (n === "Pasando" ? 150 : estado.ida.paradas.find((p) => p.cargador.nombre === n).km);
+  const kmDe = (n) => (n === "Pasando" ? 150 : r0.paradas.find((p) => p.cargador.nombre === n).km);
   assert.deepEqual(orden.map(kmDe), [...orden.map(kmDe)].sort((x, y) => x - y), "en el orden real del viaje");
   // los waypoints y los fines de tramo del botón son exactamente esos puntos, en ese orden, y luego el destino
-  const pts = puntosDelRecorrido(ida, estado.ida);
+  const pts = puntosDelRecorrido(ida, r0);
   const lista = antes.flatMap((t) => [...t.waypoints, t.destino]);
   assert.deepEqual(lista.slice(0, -1).map((p) => p.lat), pts.map((p) => p.lat));
   assert.deepEqual(antes[0].origen, { lat: ini.lat, lon: ini.lon });
   assert.deepEqual(lista.at(-1), { lat: fin.lat, lon: fin.lon });
   // «Cambiar»: otra alternativa para la parada 0 → el botón lleva el cargador nuevo
-  const alts = alternativasViaje(viaje, estado, "ida", 0, datos);
+  const alts = alternativasDeParada(obtenido, ajustes, obtenido.datosCarga, "ida", 0);
   assert.ok(alts.length >= 1, "hay alternativa para la parada");
-  const nuevo = cambiarParadaViaje(viaje, estado, "ida", 0, alts[0].id, datos);
-  assert.ok(nuevo, "el cambio vale");
-  const despues = navegacionDelTrayecto(ida, nuevo.ida);
-  assert.ok(nombres(nuevo.ida, ida).includes(alts[0].cargador.nombre), "el cargador elegido en «Cambiar» está en el recorrido");
+  const nuevo = alts[0].resultado;
+  assert.equal(nuevo.estado, "con_paradas", "el cambio vale");
+  const despues = navegacionDelTrayecto(ida, nuevo);
+  assert.ok(nombres(nuevo, ida).includes(alts[0].cargador.nombre), "el cargador elegido en «Cambiar» está en el recorrido");
   assert.notEqual(urlGoogleMaps(despues[0]), urlGoogleMaps(antes[0]), "la URL cambia con lo elegido");
   // la vuelta: su plan, sin los «Pasando por» de la ida, de fin a ini
-  const v = navegacionDelTrayecto(vuelta, estado.vuelta);
+  const vuelta = delTrayecto(r1, obtenido.trayectos[1]);
+  const v = navegacionDelTrayecto(vuelta, r1);
   assert.deepEqual(v[0].origen, { lat: fin.lat, lon: fin.lon });
   assert.deepEqual(v.at(-1).destino, { lat: ini.lat, lon: ini.lon });
-  assert.ok(!nombres(estado.vuelta, vuelta).includes("Pasando"));
+  assert.ok(!nombres(r1, vuelta).includes("Pasando"));
 });
 
 // ---- cableado en la página
@@ -198,11 +207,11 @@ test("con un plan real: el botón sigue al plan, también después de «Cambiar�
 test("app.js: botones por trayecto bajo las paradas; el enlace se construye al pulsar, nunca antes", () => {
   const app = texto("js/app.js");
   assert.match(app, /import \{ navegacionDelTrayecto, urlGoogleMaps \} from "\.\/navegacion\.js"/);
-  assert.match(app, /botonesMapa\(t, estadoPlan\[t\.id\]\)/);
+  assert.match(app, /botonesMapa\(r, i\)/);
   const f = app.match(/function botonesMapa\([\s\S]*?\n  \}\r?\n/)[0];
   assert.match(f, /onclick: \(\) => \{ window\.open\(urlGoogleMaps\(tramo\), "_blank", "noopener"\)/, "la URL se construye dentro del clic");
   assert.ok(!/href/.test(f), "ningún enlace precargado");
-  assert.match(f, /plan\.sinPlan\) return null/, "sin plan no hay botón");
+  assert.match(f, /r\.estado === "sin_plan" \|\| r\.estado === "fallo_datos"\) return null/, "sin plan no hay botón");
 });
 
 test("sin Waze: ni en el código, ni en la página, ni en el pie", () => {

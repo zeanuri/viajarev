@@ -140,7 +140,7 @@ input[aria-invalid="true"] { border-color: var(--rojo-borde); border-width: 2px;
 .aviso-velocidad { color: var(--rojo); }
 .t-reparto { font-size: 14px; color: var(--texto-2); margin-top: -4px; }
 
-.boton, .boton-principal, .boton-oscuro {
+.boton, .boton-principal {
   min-height: 44px; padding: 0 16px; border-radius: 8px; font-weight: 600; cursor: pointer; border: 1px solid var(--borde-campo);
   background: #fff; color: var(--texto);
 }
@@ -148,9 +148,7 @@ input[aria-invalid="true"] { border-color: var(--rojo-borde); border-width: 2px;
 .boton-principal { min-height: 48px; border: 0; background: var(--acento); color: #fff; font-size: 17px; }
 .boton-principal:hover:not(:disabled) { background: var(--acento-oscuro); }
 .boton-principal:disabled { background: #6B7280; cursor: progress; }
-.boton-oscuro { border: 0; background: var(--texto); color: #fff; }
-.boton-oscuro:disabled, .boton:disabled { opacity: 0.55; cursor: not-allowed; }
-.boton-peligro { color: var(--rojo); }
+.boton:disabled { opacity: 0.55; cursor: not-allowed; }
 
 .errores {
   padding: 12px 14px; background: var(--rojo-fondo); border: 1px solid var(--rojo-borde); border-radius: 8px; color: var(--rojo);
@@ -180,7 +178,7 @@ input[aria-invalid="true"] { border-color: var(--rojo-borde); border-width: 2px;
 .lugar-estado.error { color: var(--rojo); font-weight: 600; }
 .lugar-elegido { font-size: 14px; color: var(--verde); font-weight: 600; }
 .lugar-elegido small { display: block; font-weight: 400; color: var(--texto-2); font-size: 13px; }
-.lugar-acciones, .lugar-mapa-acciones { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.lugar-acciones { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .mapa-caja { height: 200px; border-radius: 8px; border: 1px solid var(--borde); overflow: hidden; z-index: 0; }
 .lugar-mapa { display: flex; flex-direction: column; gap: 8px; }
 .boton-fav { align-self: flex-start; }
@@ -201,19 +199,12 @@ input[aria-invalid="true"] { border-color: var(--rojo-borde); border-width: 2px;
   flex: 1 1 280px; min-width: 0; background: #fff; border: 1px solid var(--borde); border-radius: var(--radio); padding: 20px;
   display: flex; flex-direction: column; gap: 8px;
 }
-.trayecto.v-recomendada { border: 2px solid var(--ambar-borde); }
-.trayecto.v-necesaria { border: 2px solid var(--rojo-borde); }
 .t-titulo { font-size: 14px; color: var(--texto-3); }
 .t-distancia { font-size: 15px; font-weight: 600; color: #374151; }
+.t-distancia + .t-reparto { margin-top: -2px; }
 .pastilla { align-self: flex-start; padding: 4px 10px; border-radius: 999px; font-weight: 700; font-size: 14px; }
-.v-sin_carga .pastilla { background: var(--verde-fondo); color: var(--verde); }
-.v-recomendada .pastilla { background: var(--ambar-fondo); color: var(--ambar); }
-.v-necesaria .pastilla { background: var(--rojo-fondo); color: var(--rojo); }
 .t-principal { font-size: 22px; font-weight: 700; line-height: 1.25; }
-.t-secundaria, .t-explicacion { color: var(--texto-2); }
-.t-hueco { font-weight: 700; color: var(--rojo); }
-.t-palancas { padding: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; border-top: 1px solid #F0F0EC; padding-top: 10px; margin-top: 4px; }
-.t-palancas-titulo { font-size: 13px; font-weight: 600; color: var(--texto-3); }
+.t-secundaria { color: var(--texto-2); }
 .t-desglose { font-size: 13px; color: var(--texto-3); }
 .t-fuente { font-size: 13px; color: var(--texto-3); margin-top: 4px; }
 
@@ -246,19 +237,10 @@ input[aria-invalid="true"] { border-color: var(--rojo-borde); border-width: 2px;
 
 /* ---------------------------------------------------------------- plan de carga (parte 2) */
 .plan { background: #fff; border: 1px solid var(--borde); border-radius: var(--radio); padding: 16px; display: flex; flex-direction: column; gap: 14px; align-items: flex-start; }
-.plan-panel { display: flex; flex-direction: column; gap: 14px; align-self: stretch; }
-.plan-panel[hidden] { display: none; }
-.campo-pago { max-width: 360px; }
 select {
   height: 44px; padding: 0 10px; border: 1px solid var(--borde-campo); border-radius: 8px; background: #fff; width: 100%; min-width: 0;
 }
 select:focus-visible { border-color: var(--acento); }
-.plan-contenido { display: flex; flex-direction: column; gap: 16px; }
-.plan-trayecto { display: flex; flex-direction: column; gap: 8px; padding-top: 12px; border-top: 1px solid #F0F0EC; }
-.plan-trayecto h4 { margin: 0; font-size: 14px; font-weight: 600; color: var(--texto-3); }
-.plan-mensaje { font-weight: 600; color: var(--rojo); }
-.plan-vacio { font-weight: 600; color: var(--verde); }
-.plan-totales { font-weight: 700; font-size: 17px; line-height: 1.3; }
 .paradas { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 10px; }
 .parada { background: #F1F6F2; border-radius: 8px; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; }
 .parada-fila { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; justify-content: space-between; }
@@ -273,7 +255,6 @@ select:focus-visible { border-color: var(--acento); }
 .alternativa:hover { background: var(--acento-claro); border-color: var(--acento); }
 .navegacion { display: flex; flex-direction: column; gap: 8px; }
 .boton-mapa { width: 100%; text-align: left; line-height: 1.3; padding: 8px 16px; overflow-wrap: anywhere; }
-.nota-plan { margin-top: 0; }
 .nota-censo { margin-top: 0; }
 .informar { display: inline-block; margin: 4px 0 0; font-size: 13px; color: var(--acento); }
 
@@ -360,4 +341,159 @@ select:focus-visible { border-color: var(--acento); }
 .aviso-coche {
   margin: 0; padding: 12px 14px; border-left: 4px solid var(--acento); border-radius: 0 8px 8px 0;
   background: var(--acento-claro); color: var(--acento-oscuro); font-weight: 600;
+}
+
+/* ================================================================ Plan 02: el resultado es el plan de paradas */
+
+/* ---------------------------------------------------------------- configuración general (Mi coche + margen + redes preferidas + tarjetas) */
+.titulo-config { font-size: 19px; font-weight: 700; color: var(--acento-oscuro); }
+.coche:has(#coche-ficha[hidden]) .titulo-config { font-size: 15px; }
+.titulo-coche { font-size: 17px; font-weight: 700; color: var(--acento-oscuro); }
+.preferencias { border-top: 1px solid var(--borde); padding-top: 8px; }
+.preferencias > summary, .mas-ajustes > summary {
+  display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; min-height: 44px; padding: 8px 0; cursor: pointer; font-weight: 600; color: var(--acento-oscuro); list-style-position: inside;
+}
+.preferencias-resumen { font-weight: 400; font-size: 13px; color: var(--texto-3); }
+.pref-campos { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px 20px; padding-top: 6px; }
+.pref-campos .campo { gap: 6px; }
+
+/* ---------------------------------------------------------------- el formulario plegado y la franja */
+.resumen-viaje { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; }
+.resumen-lineas { display: contents; }
+.resumen-texto { font-weight: 600; flex: 1 1 220px; min-width: 0; overflow-wrap: anywhere; }
+/* lo que se carga: una línea aparte a todo el ancho (bajo el viaje y su botón «Editar»), sin comerle espacio al estado y a la primera parada */
+.resumen-carga { order: 3; flex: 1 1 100%; font-size: 13px; line-height: 1.3; color: var(--texto-2); overflow-wrap: anywhere; }
+.resumen-botones { order: 2; }
+.resumen-botones { display: flex; gap: 8px; }
+.resumen-botones .boton { min-height: 40px; }
+.fecha-sola { grid-template-columns: minmax(0, 1fr); }
+.formulario.plegado { gap: 10px; }
+.parte-datos { display: flex; flex-direction: column; gap: 14px; }
+.parte-datos[hidden], .col-lugares[hidden] { display: none; }
+.franja { display: flex; flex-direction: column; gap: 10px; padding-top: 12px; border-top: 1px solid var(--borde); }
+.formulario.plegado .franja { padding-top: 0; border-top: 0; }
+.franja-fila { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 12px; align-items: end; }
+.etiqueta { font-size: 14px; font-weight: 600; color: #2F3B33; }
+.franja .campo { gap: 4px; }
+.franja .atajos { gap: 6px; }
+.franja-fila-atajos { align-items: start; }
+.franja-valor { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.franja-valor .ayuda { margin-top: 0; }
+.franja .atajo { min-height: 44px; padding: 0 6px; white-space: nowrap; }
+.interruptor .atajo:disabled { opacity: 0.55; cursor: not-allowed; }
+.mas-ajustes { border-top: 1px solid #F0F0EC; }
+.mas-ajustes > summary { padding: 4px 0; min-height: 40px; }
+.solo-texto { font-weight: 400; font-size: 13px; color: var(--texto-2); overflow-wrap: anywhere; }
+.mas-campos { display: flex; flex-direction: column; gap: 14px; padding: 6px 0 8px; }
+.mas-campos .grupo { gap: 10px; }
+.mas-campos select { max-width: 360px; }
+
+/* ---------------------------------------------------------------- el resultado: recalculando, tarjetas por estado */
+.recalculando { opacity: 0.45; transition: opacity 0.12s; pointer-events: none; }
+.trayecto.e-sin_parar { border: 2px solid var(--verde); }
+.trayecto.e-justo { border: 2px solid var(--ambar-borde); }
+.trayecto.e-con_paradas { border: 2px solid var(--acento); }
+.trayecto.e-con_paradas.c-recomendada { border-color: var(--ambar-borde); }
+.trayecto.e-sin_plan, .trayecto.e-fallo_datos { border: 2px solid var(--rojo-borde); }
+.e-con_paradas .pastilla { background: var(--acento-claro); color: var(--acento-oscuro); }
+.e-con_paradas.c-recomendada .pastilla { background: var(--ambar-fondo); color: var(--ambar); }
+.e-sin_plan .pastilla, .e-fallo_datos .pastilla { background: var(--rojo-fondo); color: var(--rojo); }
+.t-nota { margin-top: 0; }
+.t-justo, .t-sinplan, .t-parcial { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
+.t-causa { font-size: 17px; }
+.t-botones { display: flex; flex-direction: column; gap: 8px; align-self: stretch; }
+.t-botones .boton { width: 100%; text-align: left; line-height: 1.3; padding: 8px 16px; }
+.t-salida, .t-llegada { font-weight: 600; color: #374151; }
+.notas { display: flex; flex-direction: column; gap: 6px; padding: 0 4px; }
+.notas .ayuda { margin-top: 0; }
+.marca-chip {
+  display: inline-flex; align-items: center; justify-content: center; min-width: 26px; height: 22px; padding: 0 6px; border-radius: 11px; vertical-align: 1px;
+  background: var(--verde); color: #fff; font: 700 12px/1 var(--fuente);
+}
+.marca-chip.parada-vuelta { background: #7C3AED; }
+.marca-num.parada-vuelta { background: #7C3AED; font-size: 12px; }
+.etiqueta-manual {
+  display: inline-block; margin-left: 8px; padding: 1px 8px; border-radius: 999px; background: var(--ambar-fondo); color: var(--ambar); font-size: 12px; font-weight: 600; vertical-align: 1px;
+}
+.parada-botones { display: flex; gap: 8px; flex: none; }
+
+@media (min-width: 1000px) {
+  .resumen-viaje { grid-column: 1 / -1; }
+  .formulario.plegado .col-datos { grid-column: 1 / -1; }
+  .franja-fila { grid-template-columns: repeat(2, minmax(0, 360px)); }
+}
+@media (max-width: 420px) {
+  .franja-fila { gap: 8px; }
+  .franja .atajo { font-size: 15px; }
+}
+/* Móvil: la velocidad (campo) y el tiempo (previsto / exigente) van cada uno en su fila, con su rótulo a la izquierda */
+@media (max-width: 559px) {
+  .franja-fila-atajos { grid-template-columns: minmax(0, 1fr); gap: 6px; }
+  .franja-fila-atajos .campo { flex-direction: row; align-items: center; gap: 10px; }
+  .franja-fila-atajos .campo-velocidad { align-items: flex-start; }
+  .franja-fila-atajos .campo-velocidad label { flex: 0 0 96px; padding-top: 13px; }
+  .franja-fila-atajos .franja-valor { flex: 1 1 0; }
+  .franja-fila-atajos .etiqueta { flex: 0 0 96px; }
+  .franja-fila-atajos .atajos { flex: 1 1 0; min-width: 0; }
+  .franja { gap: 8px; }
+  .formulario.plegado { padding-bottom: 8px; }
+  /* la tarjeta del trayecto, más prieta: el estado y la primera parada caben en la primera pantalla */
+  .trayecto { gap: 6px; padding-top: 12px; padding-bottom: 12px; }
+  .trayecto .parada { padding: 8px 10px; gap: 6px; }
+  .t-principal { font-size: 19px; }
+  .t-distancia { font-size: 14px; }
+}
+
+/* ================================================================ Plan 02 (decisiones 10-14): el bloque «Carga», las redes preferidas y las tarjetas */
+.carga { display: flex; flex-direction: column; gap: 12px; padding-top: 12px; border-top: 1px solid var(--borde); }
+.carga-titulo { font-size: 17px; font-weight: 700; color: var(--acento-oscuro); }
+.carga .ayuda { margin-top: 0; }
+.carga-redes { gap: 8px; }
+.redes-texto { font-weight: 600; }
+.lista-marcas { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(210px, 100%), 1fr)); gap: 6px 10px; }
+#pref-tarjetas.lista-marcas { grid-template-columns: repeat(auto-fill, minmax(min(290px, 100%), 1fr)); }
+.marca {
+  display: flex; align-items: flex-start; gap: 10px; min-height: 44px; padding: 8px 10px; border: 1px solid var(--borde-campo); border-radius: 8px; background: #fff; cursor: pointer; font-weight: 500; min-width: 0;
+}
+.marca:has(input:checked) { border-color: var(--acento); background: var(--acento-claro); }
+.marca input { width: 20px; height: 20px; margin: 1px 0 0; flex: none; accent-color: var(--acento); }
+.marca-texto { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.marca-nombre { font-weight: 600; overflow-wrap: anywhere; }
+.marca-detalle, .marca-fuente { font-size: 12px; font-weight: 400; color: var(--texto-3); overflow-wrap: anywhere; }
+.pref-grupo { margin-top: 14px; gap: 8px; }
+.pref-grupo .ayuda { margin-top: 0; }
+.chips { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
+.chips:empty { display: none; }
+.chip { display: inline-flex; align-items: center; gap: 2px; padding: 0 2px 0 12px; min-height: 40px; border: 1px solid var(--acento); border-radius: 999px; background: var(--acento-claro); font-weight: 600; }
+.chip-quitar { min-width: 40px; min-height: 40px; border: 0; border-radius: 999px; background: transparent; font-size: 20px; line-height: 1; cursor: pointer; color: var(--acento-oscuro); }
+.chip-quitar:hover { background: #fff; }
+.anadir-red { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
+.anadir-red-caja { display: flex; flex-direction: column; gap: 6px; align-self: stretch; max-width: 480px; }
+.anadir-red-caja .combo { display: flex; flex-direction: column; }
+.anadir-red-caja .lista-sugerencias { position: static; max-height: 240px; box-shadow: none; }
+.anadir-red-caja .lista-sugerencias li:has(.red-resultado) { padding: 0; }
+.red-resultado { display: flex; flex-direction: column; justify-content: center; gap: 2px; width: 100%; min-height: 44px; padding: 6px 12px; border: 0; background: transparent; text-align: left; cursor: pointer; }
+.red-resultado:hover { background: var(--acento-claro); }
+.red-resultado .nombre { font-weight: 600; }
+.red-resultado .detalle { font-size: 13px; color: var(--texto-2); }
+.opciones-ayuda { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(230px, 100%), 1fr)); gap: 8px; }
+.opcion-ayuda { align-items: flex-start; padding: 8px 12px; }
+.opcion-ayuda input { margin-top: 1px; flex: none; }
+.opcion-texto { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.opcion-ayuda-texto { font-size: 13px; font-weight: 400; color: var(--texto-3); }
+.t-tarjetas { font-size: 14px; color: var(--texto-2); }
+.t-otra { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 2px 12px; }
+.t-otra .t-secundaria { flex: 1 1 220px; font-size: 14px; line-height: 1.3; }
+.t-otra .boton { min-height: 36px; padding: 0 14px; }
+.parada-pago { display: block; font-size: 14px; color: var(--texto-2); }
+/* Plan B bajo cada parada: una línea corta; sin otro cargador al alcance, con los colores de aviso (ámbar) */
+.parada-planb { font-size: 14px; line-height: 1.3; color: var(--texto-2); margin: 0; }
+.parada-planb.plan-b-aviso { color: var(--ambar); background: var(--ambar-fondo); border-left: 3px solid var(--ambar-borde); border-radius: 4px; padding: 4px 8px; font-weight: 600; }
+@media (max-width: 559px) {
+  .carga { gap: 10px; }
+  .t-otra { gap: 0 10px; }
+  .t-otra .boton { min-height: 32px; }
+  .parada-pago { font-size: 13px; }
+  .parada-planb { font-size: 12.5px; line-height: 1.25; }
+  .parada-planb.plan-b-aviso { padding: 3px 7px; }
 }

@@ -11,7 +11,7 @@ import {
   obtenerTrayecto, vaciarCacheMemoria, ErrorRuta, decodificarPolyline, haversineM, peticionNodo, claveRuta, MAX_POR,
 } from "../js/ruta.js";
 import { PREFIJO, ZONA_EXTREMOS_M } from "../js/contrato.js";
-import { calcularViaje, normalizarEntrada, ErrorCalculo } from "../js/calculo.js";
+import { obtenerViaje, ErrorCalculo } from "../js/calculo.js";
 import { parametros, tramosSinteticos } from "../js/motor.js";
 import { instanteMadrid } from "../js/meteo.js";
 import { tituloTrayecto, textoPor, NOTA_CONSUMO } from "../js/vista.js";
@@ -260,7 +260,7 @@ function falsas() {
 
 test("ida y vuelta con 2 puntos: la ida pasa por ellos, en orden; la vuelta va de destino a origen sin ellos", async () => {
   const f = falsas();
-  const v = await calcularViaje(entrada({ por: [L1, L2] }), f.deps);
+  const v = await obtenerViaje(entrada({ por: [L1, L2] }), f.deps);
   assert.equal(f.rutas.length, 2);
   assert.deepEqual(f.rutas[0].por, [L1, L2]);
   assert.deepEqual([f.rutas[0].origen, f.rutas[0].destino], [{ lat: A.lat, lon: A.lon }, { lat: B.lat, lon: B.lon }]);
@@ -273,7 +273,7 @@ test("ida y vuelta con 2 puntos: la ida pasa por ellos, en orden; la vuelta va d
 
 test("«Solo ida» con 1 punto intermedio: una sola ruta, y pasa por el punto", async () => {
   const f = falsas();
-  const v = await calcularViaje(entrada({ idaYVuelta: false, vueltaMs: undefined, por: [L1] }), f.deps);
+  const v = await obtenerViaje(entrada({ idaYVuelta: false, vueltaMs: undefined, por: [L1] }), f.deps);
   assert.equal(v.trayectos.length, 1);
   assert.equal(f.rutas.length, 1);
   assert.deepEqual(f.rutas[0].por, [L1]);
@@ -284,7 +284,7 @@ test("«Solo ida» con 1 punto intermedio: una sola ruta, y pasa por el punto", 
 test("sin puntos intermedios no se pasa «por» a la ruta (como antes)", async () => {
   for (const por of [undefined, []]) {
     const f = falsas();
-    const v = await calcularViaje(entrada(por === undefined ? {} : { por }), f.deps);
+    const v = await obtenerViaje(entrada(por === undefined ? {} : { por }), f.deps);
     assert.ok(f.rutas.every((r) => r.por === undefined));
     assert.deepEqual(v.trayectos[0].por, []);
   }
@@ -292,14 +292,14 @@ test("sin puntos intermedios no se pasa «por» a la ruta (como antes)", async (
 
 test("más de 2 puntos intermedios o uno sin coordenadas: error de entrada, sin tocar la red", async () => {
   const f = falsas();
-  await assert.rejects(calcularViaje(entrada({ por: [L1, L2, L1] }), f.deps), (e) => e instanceof ErrorCalculo && e.servicio === "entrada" && /Como mucho 2 puntos intermedios/.test(e.mensaje));
-  await assert.rejects(calcularViaje(entrada({ por: [{ nombre: "X" }] }), f.deps), (e) => e.servicio === "entrada" && /punto intermedio 1/.test(e.mensaje));
+  await assert.rejects(obtenerViaje(entrada({ por: [L1, L2, L1] }), f.deps), (e) => e instanceof ErrorCalculo && e.servicio === "entrada" && /Como mucho 2 puntos intermedios/.test(e.mensaje));
+  await assert.rejects(obtenerViaje(entrada({ por: [{ nombre: "X" }] }), f.deps), (e) => e.servicio === "entrada" && /punto intermedio 1/.test(e.mensaje));
   assert.equal(f.rutas.length, 0);
 });
 
-test("un punto intermedio sin nombre se llama «Punto intermedio N»", () => {
-  const e = normalizarEntrada(entrada({ por: [{ lat: 1, lon: 2 }, { lat: 3, lon: 4, nombre: "  " }] }), AHORA);
-  assert.deepEqual(e.por.map((p) => p.nombre), ["Punto intermedio 1", "Punto intermedio 2"]);
+test("un punto intermedio sin nombre se llama «Punto intermedio N»", async () => {
+  const v = await obtenerViaje(entrada({ por: [{ lat: 1, lon: 2 }, { lat: 3, lon: 4, nombre: "  " }] }), falsas().deps);
+  assert.deepEqual(v.entrada.por.map((p) => p.nombre), ["Punto intermedio 1", "Punto intermedio 2"]);
 });
 
 // ------------------------------------------------------------------------------------------ textos
@@ -400,7 +400,7 @@ test("CLI: con 3 --por, error claro (en la lectura y en el proceso, sin red)", (
 
 test("mostrarRuta: dibuja la ruta con marcadores numerados y los sustituye en la llamada siguiente; el texto se escapa", () => {
   const capas = new Set();
-  const nuevo = (tipo, datos) => { const c = { tipo, datos, getBounds: () => ({}) }; c.addTo = () => { capas.add(c); return c; }; c.bindPopup = (t) => { c.globo = t; return c; }; return c; };
+  const nuevo = (tipo, datos) => { const c = { tipo, datos, getBounds: () => ({ extend() { return this; } }), getLatLng: () => ({}) }; c.addTo = () => { capas.add(c); return c; }; c.bindPopup = (t) => { c.globo = t; return c; }; return c; };
   const previo = globalThis.L;
   globalThis.L = {
     map: () => ({}),
@@ -454,12 +454,12 @@ test("crearMapa: el mapa de la ruta del resultado (interactivo: false) no regist
 test("app.js: los mapas del resultado son de solo lectura y una entrada inválida no borra el viaje en pantalla", () => {
   const app = readFileSync(join(aqui, "..", "js", "app.js"), "utf8");
   const creaciones = app.match(/crearMapa\([^)]*\)/g) ?? [];
-  assert.equal(creaciones.length, 3, "el selector de lugar y los dos mapas del resultado");
-  assert.equal(creaciones.filter((c) => c.includes("interactivo: false")).length, 2, "solo los dos del resultado van sin clic");
+  assert.equal(creaciones.length, 2, "el selector de lugar y el mapa del viaje (Plan 02: uno solo, con las paradas de la ida y de la vuelta)");
+  assert.equal(creaciones.filter((c) => c.includes("interactivo: false")).length, 1, "solo el del resultado va sin clic");
   assert.ok(creaciones.some((c) => c.includes("alMover")), "el del selector de lugar conserva su clic");
-  // en ejecutar(), el viaje anterior se retira solo desde el primer aviso de progreso (después de validar), no antes de calcularViaje
-  const cuerpo = app.slice(app.indexOf("async function ejecutar(entrada)"), app.indexOf('formulario.addEventListener("submit"'));
-  assert.ok(cuerpo.indexOf("calcularViaje(") < cuerpo.indexOf("retirarAnterior()", cuerpo.indexOf("calcularViaje(")), "se retira dentro del callback de progreso");
-  const antes = cuerpo.slice(0, cuerpo.indexOf("try {"));
-  assert.ok(!/soltarMapaResultado\(\);\s*\n\s*contenido\.replaceChildren\(\);\s*\n\s*iniciarProgreso/.test(antes), "nada se borra antes de validar");
+  // en ejecutar(), el viaje anterior se retira solo desde el primer aviso de progreso (después de validar), no antes de obtenerViaje
+  const cuerpo = app.slice(app.indexOf("async function ejecutar(calculo)"), app.indexOf('formulario.addEventListener("submit"'));
+  assert.ok(cuerpo.indexOf("motor.obtener(") < cuerpo.indexOf("retirarAnterior()", cuerpo.indexOf("motor.obtener(")), "se retira dentro del callback de progreso");
+  const antes = cuerpo.slice(0, cuerpo.indexOf("const retirarAnterior"));
+  assert.ok(!/soltarMapa\(\);\s*\n\s*contenido\.replaceChildren\(\);/.test(antes), "nada se borra antes de validar");
 });
