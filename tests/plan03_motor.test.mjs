@@ -7,8 +7,9 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
-import { obtenerViaje, evaluarViaje, cargarDatosCarga, redesDeDatos, tarjetasValidas } from "../js/calculo.js";
-import { aplicarSugerencia, ajustesEfectivos, ajustesGuardadosDe, CARGA_VIAJE_DEFECTO } from "../js/ajustes.js";
+import { obtenerViaje, evaluarViaje, alternativasDeParada as alternativas, cargarDatosCarga, redesDeDatos, tarjetasValidas } from "../js/calculo.js";
+import { aplicarSugerencia, ajustesEfectivos, ajustesGuardadosDe, CARGA_VIAJE_DEFECTO, fijarParada as fijar } from "../js/ajustes.js";
+import { textoAlternativa, TEXTO_PRIORIDAD } from "../js/vista.js";
 import { parametros, simular, tramosSinteticos, meteoFija, masa } from "../js/motor.js";
 import { simularEscenarios } from "../js/veredicto.js";
 import { planificar, redesDeCargador, enRedes, tarjetaValeEn, tarifaTarjeta } from "../js/carga.js";
@@ -229,7 +230,7 @@ test("(c) «paradas» nunca tiene más paradas que «tiempo» y `otraPrioridad` 
   }
 });
 
-test("el tope del 80 / 100 % con cada prioridad: «tiempo» solo pasa del 80 % si llega más de 5 min antes; «paradas», si ahorra paradas", () => {
+test("el tope del 80 / 100 % con cada prioridad: «tiempo» pasa del 80 % si llega más de 5 min antes o si tiene menos paradas y llega antes; «paradas», si ahorra paradas", () => {
   // 95 % y margen 10: el plan de Barcelona con 70 % de salida usa el 100 % con «paradas» (2 paradas) y el 80 % con «tiempo» (3 paradas, 8,6 min antes)
   const t = ev(ajustes({}, { soc0: 70, prioridad: "tiempo" }));
   const p = ev(ajustes({}, { soc0: 70, prioridad: "paradas" }));
@@ -237,6 +238,11 @@ test("el tope del 80 / 100 % con cada prioridad: «tiempo» solo pasa del 80 % s
   assert.equal(p.topeUsado, 100);
   assert.ok(p.paradas.some((x) => x.sobre80));
   assert.ok(t.paradas.every((x) => !x.sobre80));
+  // «tiempo» también pasa del 80 % con menos paradas y llegando antes, aunque sea por menos de 5 min (17-dic-2026): Barcelona al 100 %, 110 %, mínimo 20 → 2 paradas, la segunda sobre el 80 %
+  const m = ev(ajustes({}, { soc0: 100, velocidadRelativa: 110, minimo: 20, prioridad: "tiempo" }));
+  assert.equal(m.topeUsado, 100);
+  assert.equal(m.paradas.length, 2);
+  assert.ok(m.paradas.some((x) => x.sobre80));
   // con un 100 % solo cabe cargando por encima del 80 %: lo hacen las dos
   const gasto = 100;
   const a = caso({ gasto, cargadores: [cargador("medio", en(gasto, 50))], minimo: 35 });
@@ -607,7 +613,9 @@ test("«Cambiar» en ida y vuelta: las cinco paradas de Barcelona IV, y cada alt
         assert.deepEqual(ids(elegido), ids(a.resultado), `${r.id} ${i} ${a.cargador.nombre}: lo que se ofrece = lo que sale`);
         assert.ok(ids(elegido).includes(a.id) && !ids(elegido).includes(parada.id));
         assert.equal(a.replanifica.paradas, elegido.paradas.length);
-        cerca(a.replanifica.difMinutos, elegido.tiempos.totalMin - r.tiempos.totalMin, 1e-6, `${r.id} ${i} ${a.cargador.nombre}: diferencia de minutos`);
+        // 17-dic-2026: los minutos de la alternativa son los del viaje completo (ida + vuelta), no solo los del trayecto propio
+        const suma = (x) => x.trayectos.reduce((t, y) => t + y.tiempos.totalMin, 0);
+        cerca(a.replanifica.difMinutos, suma(nuevo) - suma(base), 1e-6, `${r.id} ${i} ${a.cargador.nombre}: diferencia de minutos`);
         cerca(a.resultado.tiempos.totalMin, elegido.tiempos.totalMin, 1e-9, `${r.id} ${i} ${a.cargador.nombre}: tiempo total`);
         cerca(a.resultado.bateria.finalPct, elegido.bateria.finalPct, 1e-9, `${r.id} ${i} ${a.cargador.nombre}: batería al llegar`);
         comprobadas++;
@@ -626,4 +634,164 @@ test("rendimiento: «Cambiar» en ida y vuelta (Barcelona IV), en una parada de 
   const medidas = { "ida, Fraga": medir("ida", 1), "vuelta, Pallejà": medir("vuelta", 0), "vuelta, Fraga": medir("vuelta", 1), "vuelta, Fontellas": medir("vuelta", 2) };
   console.log(`  rendimiento «Cambiar» en ida y vuelta (mejor de 2): ${Object.entries(medidas).map(([k, v]) => `${k} ${v.toFixed(0)} ms`).join(" · ")}`);
   for (const [n, t] of Object.entries(medidas)) assert.ok(t < 2500, `${n}: ${t.toFixed(0)} ms`);
+});
+
+// ---------------------------------------------------------------------------------------------------- «Cambiar» en ida y vuelta: el otro trayecto también cambia (17-dic-2026)
+
+const BURGOS_IV = await obtener(ENTRADAS.burgos({ idaYVuelta: true, vueltaMs: VUELTA }));
+const nom = (c) => c.nombre.split(",")[0];
+const sn = (t) => String(t).replaceAll(" ", " ");
+const totalMin = (e) => e.trayectos.reduce((t, x) => t + x.tiempos.totalMin, 0);
+
+/**
+ * Para cada alternativa de las paradas de `trayectos` (de `base`): lo que dice (minutos y paradas, texto incluido) coincide con lo que sale al elegirla, sumando los dos trayectos.
+ * → { total, otroCambia, nombres de las que cambian el otro trayecto }
+ */
+function comprobarAlternativas(obt, aj, ids_ = ["ida", "vuelta"]) {
+  const base = evaluarViaje(obt, aj, DATOS);
+  const sal = { total: 0, otroCambia: 0, conParadasDistintas: [] };
+  for (const r of base.trayectos.filter((x) => ids_.includes(x.id))) {
+    const ob = base.trayectos.find((x) => x.id !== r.id);
+    r.paradas.forEach((parada, i) => {
+      for (const a of alternativas(obt, aj, DATOS, r.id, i)) {
+        const real = evaluarViaje(obt, fijar(aj, r.id, a.id, parada.manual ? parada.id : null), DATOS);
+        const o2 = real.trayectos.find((x) => x.id !== r.id);
+        const etiqueta = `${r.id} ${i} ${nom(a.cargador)}`;
+        sal.total++;
+        // los minutos son los del viaje completo
+        cerca(a.replanifica.difMinutos, totalMin(real) - totalMin(base), 1e-6, `${etiqueta}: minutos del viaje completo`);
+        assert.equal(a.replanifica.viajeCompleto, true);
+        const m = Math.round(totalMin(real) - totalMin(base));
+        const texto = sn(textoAlternativa(a));
+        assert.ok(texto.includes(m > 0 ? `ida y vuelta ${m} min más` : m < 0 ? `ida y vuelta ${-m} min menos` : "ida y vuelta, el mismo tiempo"), `${etiqueta}: ${texto}`);
+        assert.ok(!/llegas \d+ min/.test(texto), `${etiqueta}: en ida y vuelta no dice «llegas N min»: ${texto}`);
+        assert.equal(a.replanifica.paradas, real.trayectos.find((x) => x.id === r.id).paradas.length);
+        // el otro trayecto: las mismas paradas y la misma llegada, o el texto lo dice con lo que de verdad sale
+        const idsB = ob.paradas.map((p) => p.id);
+        const idsR = o2.paradas.map((p) => p.id);
+        const llega = (t) => Math.floor(Math.min(100, t.bateria.finalPct) + 1e-9);
+        const distinto = idsB.join() !== idsR.join() || llega(ob) !== llega(o2) || Math.abs(o2.tiempos.totalMin - ob.tiempos.totalMin) >= 0.5;
+        const el = o2.id === "ida" ? "la ida" : "la vuelta";
+        if (!distinto) { assert.equal(a.replanifica.otro, null, `${etiqueta}: el otro trayecto no cambia`); assert.ok(!/cambia también la (ida|vuelta)/.test(texto), `${etiqueta}: ${texto}`); continue; }
+        sal.otroCambia++;
+        const x = a.replanifica.otro;
+        assert.ok(x, `${etiqueta}: el otro trayecto cambia y no se dice`);
+        assert.equal(x.id, o2.id);
+        assert.equal(x.antes, ob.paradas.length);
+        assert.equal(x.paradas, o2.paradas.length);
+        if (x.paradas !== x.antes) {
+          assert.ok(texto.includes(`cambia también ${el}: ${x.paradas} paradas en vez de ${x.antes}`), `${etiqueta}: ${texto}`);
+          sal.conParadasDistintas.push({ etiqueta, antes: x.antes, ahora: x.paradas, paradas: o2.paradas.map((p) => nom(p.cargador)) });
+        } else if (idsB.join() !== idsR.join()) {
+          const ponen = o2.paradas.filter((p) => !idsB.includes(p.id)).map((p) => nom(p.cargador)).join(" y ");
+          const quitan = ob.paradas.filter((p) => !idsR.includes(p.id)).map((p) => nom(p.cargador)).join(" y ");
+          assert.ok(texto.includes(`cambia también ${el} (${ponen} en vez de ${quitan})`), `${etiqueta}: ${texto}`);
+        } else if (llega(ob) !== llega(o2)) {
+          assert.ok(texto.includes(`cambia también ${el} (llega con ${llega(o2)} % en vez de ${llega(ob)} %)`), `${etiqueta}: ${texto}`);
+        } else assert.ok(texto.includes(`cambia también ${el}`), `${etiqueta}: ${texto}`);
+      }
+    });
+  }
+  return sal;
+}
+
+test("«Cambiar» en ida y vuelta (Barcelona, mínimo 20): los minutos son los de ida + vuelta y, si cambia la ida, el texto lo dice", () => {
+  const s = comprobarAlternativas(BARCELONA_IV, ajustes({}, { vueltaMs: VUELTA, minimo: 20 }));
+  assert.ok(s.total >= 30, `alternativas: ${s.total}`);
+  assert.ok(s.otroCambia >= 9, `en ${s.otroCambia} el otro trayecto cambia (eran 9 de las 24 de la vuelta)`);
+});
+
+test("«Cambiar» en ida y vuelta (Burgos al 60 %): las 8 alternativas de la vuelta cambian la ida, y los minutos y el texto son los del viaje completo", () => {
+  const s = comprobarAlternativas(BURGOS_IV, ajustes({}, { vueltaMs: VUELTA, soc0: 60 }), ["vuelta"]);
+  assert.equal(s.total, 8);
+  assert.equal(s.otroCambia, 8, "la ida cambia en las 8");
+  // «Fresno de Rodilla» decía «llegas 3 min antes» y el viaje completo tarda 0,2 min menos
+  const aj = ajustes({}, { vueltaMs: VUELTA, soc0: 60 });
+  const fresno = alternativas(BURGOS_IV, aj, DATOS, "vuelta", 0).find((a) => /Fresno de Rodilla/.test(a.cargador.nombre));
+  assert.ok(fresno && Math.abs(fresno.replanifica.difMinutos) < 1, `Fresno de Rodilla: ${fresno?.replanifica.difMinutos}`);
+});
+
+test("«Cambiar» en ida y vuelta (Barcelona, margen 15, mínimo 30, salida al 90 %): elegir Zaragoza en la vuelta pasa la ida de 2 a 3 paradas y el texto lo dice", () => {
+  const aj = ajustes({ margen: 15 }, { vueltaMs: VUELTA, minimo: 30, soc0: 90 });
+  const base = evaluarViaje(BARCELONA_IV, aj, DATOS);
+  assert.equal(base.trayectos[0].paradas.length, 2);
+  const s = comprobarAlternativas(BARCELONA_IV, aj, ["vuelta"]);
+  assert.ok(s.total >= 20, `alternativas: ${s.total}`);
+  const z = s.conParadasDistintas.filter((x) => /Zaragoza/.test(x.etiqueta));
+  assert.ok(z.length >= 1, "Zaragoza cambia el número de paradas de la ida");
+  for (const x of z) { assert.equal(x.antes, 2); assert.equal(x.ahora, 3); assert.deepEqual(x.paradas, ["Calahorra", "Sobradiel", "Vinaixa"]); }
+});
+
+test("textoAlternativa: cómo se dice que cambia el otro trayecto (otras paradas, otro número de paradas, otra llegada) y, sin ida y vuelta, «llegas N min antes»", () => {
+  const cargador = { nombre: "Zaragoza, Plaza", operador: "Iberdrola" };
+  const base = { id: "x", cargador, km: 100, desvioKm: 0, precio: 0.5, enDestino: false, cargaMas: null };
+  const rep = (o, extra = {}) => ({ ...base, replanifica: { paradas: 3, antes: 3, cambian: [], difMinutos: -2.6, viajeCompleto: true, otro: o, ...extra } });
+  const otro = (extra) => ({ id: "ida", antes: 2, paradas: 2, quitan: [], ponen: [], llegaAntesPct: 30, llegaAhoraPct: 30, ...extra });
+  assert.match(sn(textoAlternativa(rep(otro({ paradas: 3, ponen: [{ nombre: "Calahorra, X" }, { nombre: "Sobradiel" }], quitan: [{ nombre: "Fraga" }] })))), /cambia también la ida: 3 paradas en vez de 2 · ida y vuelta 3 min menos/);
+  assert.match(sn(textoAlternativa(rep(otro({ ponen: [{ nombre: "Sobradiel, Y" }], quitan: [{ nombre: "Gallur, Z" }] })))), /cambia también la ida \(Sobradiel en vez de Gallur\)/);
+  assert.match(sn(textoAlternativa(rep(otro({ llegaAntesPct: 28.4, llegaAhoraPct: 23.9 })))), /cambia también la ida \(llega con 23 % en vez de 28 %\)/);
+  assert.match(sn(textoAlternativa(rep(otro({ id: "vuelta" })))), /cambia también la vuelta/);
+  assert.ok(!/cambia también la/.test(sn(textoAlternativa(rep(null)))));
+  assert.match(sn(textoAlternativa(rep(null, { difMinutos: 4.2 }))), /ida y vuelta 4 min más/);
+  assert.match(sn(textoAlternativa(rep(null, { viajeCompleto: false, difMinutos: -3.2 }))), /llegas 3 min antes/);
+});
+
+// ---------------------------------------------------------------------------------------------------- «obliga a cargar hasta el N %»: solo si el plan de partida no pasaba del 80 % (17-dic-2026)
+
+test("«obliga a cargar hasta el N %» no sale si el plan de partida del trayecto ya cargaba por encima del 80 % en alguna parada (vuelta de Barcelona, mínimo 20: Vilafranca al 94 %)", () => {
+  const aj = ajustes({}, { vueltaMs: VUELTA, minimo: 20 });
+  const base = evaluarViaje(BARCELONA_IV, aj, DATOS).trayectos[1];
+  assert.ok(base.paradas[0].salePct > 90, `Vilafranca sale al ${base.paradas[0].salePct}`);
+  let alts = 0;
+  base.paradas.forEach((p, i) => {
+    for (const a of alternativas(BARCELONA_IV, aj, DATOS, "vuelta", i)) {
+      alts++;
+      assert.equal(a.cargaMas, null, `${nom(a.cargador)} dice «obliga a cargar hasta el ${a.cargaMas?.pct}»`);
+      assert.ok(!/obliga a cargar/.test(textoAlternativa(a)));
+    }
+  });
+  assert.ok(alts >= 10, `${alts} alternativas`);
+  // y sigue saliendo cuando el plan de partida no pasaba del 80 % (Barcelona, ida, salida al 80 %)
+  const aj80 = ajustes({}, { soc0: 80 });
+  const b80 = ev(aj80);
+  assert.ok(b80.paradas.every((p) => p.salePct <= 80.5));
+  const con = b80.paradas.flatMap((p, i) => alternativas(BARCELONA, aj80, DATOS, "ida", i)).filter((a) => a.cargaMas);
+  assert.ok(con.length >= 1, "alguna alternativa obliga a cargar por encima del 80 %");
+  for (const a of con) assert.ok(a.resultado.paradas.some((p) => p.salePct > 80.5));
+});
+
+// ---------------------------------------------------------------------------------------------------- la ayuda de «Menos tiempo» es la regla del código (17-dic-2026)
+
+test("ayuda de «Menos tiempo»: describe la regla exacta (±5 min del más rápido → menos paradas sin revisar → menos paradas; 80 % salvo +5 min o menos paradas y antes)", () => {
+  const t = TEXTO_PRIORIDAD.tiempo.ayuda;
+  assert.equal(t, "Entre los planes a 5 min o menos del más rápido, el de menos cargadores sin revisar y, luego, el de menos paradas. Carga hasta el 80 %; más, solo si no hay otro plan, si llegas más de 5 min antes o si lleva menos paradas y llegas antes.");
+  assert.equal(t.split(/(?<=\.)\s/).length, 2, "dos frases");
+});
+
+test("rejilla de Barcelona (batería × margen × mínimo × velocidad): ninguna línea «Con menos paradas» contradice la ayuda de «Menos tiempo»", () => {
+  const nCenso = (r) => r.paradas.filter((p) => p.cargador.sinRevisar).length;
+  let planes = 0;
+  let lineas = 0;
+  let cerca5 = 0;
+  const sinExplicar = [];
+  for (const soc0 of [55, 60, 65, 70, 75, 80, 85, 90, 95, 100]) for (const margen of [10, 15, 20]) for (const minimo of [0, 20, 30, 40]) for (const velocidadRelativa of [90, 100, 110, 120]) {
+    const viaje = { soc0, minimo, velocidadRelativa };
+    const X = ev(ajustes({ margen }, { ...viaje, prioridad: "tiempo" }));
+    if (X.estado !== "con_paradas") continue;
+    planes++;
+    const o = X.otraPrioridad;
+    if (!o) continue;
+    lineas++;
+    assert.ok(o.difParadas < 0 && o.prioridad === "paradas", "la línea es «con menos paradas»");
+    if (o.difMinutos > 5 + 1e-9) continue; // a más de 5 min: la ayuda no promete nada en contra
+    cerca5++;
+    // un plan con menos paradas a 5 min o menos que no se eligió: la ayuda lo explica solo si (a) pasa del 80 % y no llega antes, o (b) el elegido tiene menos cargadores sin revisar
+    const Y = ev(ajustes({ margen }, { ...viaje, prioridad: "paradas" }));
+    const pasaDel80SinLlegarAntes = Y.topeUsado === 100 && X.topeUsado === 80 && Y.tiempos.totalMin >= X.tiempos.totalMin - 1e-9;
+    if (!pasaDel80SinLlegarAntes && !(nCenso(X) < nCenso(Y))) sinExplicar.push({ ...viaje, margen, difMinutos: o.difMinutos, topes: [X.topeUsado, Y.topeUsado] });
+  }
+  console.log(`  rejilla: ${planes} planes con paradas, ${lineas} con la línea «con menos paradas», ${cerca5} a 5 min o menos (explicadas por la ayuda: ${cerca5 - sinExplicar.length})`);
+  assert.ok(planes >= 400, `${planes} planes`);
+  assert.ok(cerca5 >= 40, `la rejilla tiene que cubrir el caso (${cerca5})`);
+  assert.deepEqual(sinExplicar, []);
 });

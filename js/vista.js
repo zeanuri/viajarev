@@ -342,8 +342,20 @@ export function textoAlternativa(a) {
     const otras = x.cambian.map((c) => c.nombre.split(",")[0]);
     if (otras.length) partes.push(`cambia también ${otras.join(" y ")}`);
     if (x.paradas !== x.antes) partes.push(`${numeroParadas(x.paradas)} en vez de ${x.antes}`);
+    // si el otro trayecto cambia (ida y vuelta), se dice qué cambia: la cuenta de las paradas, cuáles son o, si son las mismas, con cuánta batería llega
+    const o = x.otro;
+    if (o) {
+      const el = o.id === "ida" ? "la ida" : "la vuelta";
+      const nombres = (l) => l.map((c) => c.nombre.split(",")[0]).join(" y ");
+      if (o.paradas !== o.antes) partes.push(`cambia también ${el}: ${numeroParadas(o.paradas)} en vez de ${o.antes}`);
+      else if (o.ponen.length) partes.push(`cambia también ${el} (${nombres(o.ponen)} en vez de ${nombres(o.quitan)})`);
+      else if (Number.isFinite(o.llegaAntesPct) && Number.isFinite(o.llegaAhoraPct) && pctQueda(o.llegaAntesPct) !== pctQueda(o.llegaAhoraPct)) partes.push(`cambia también ${el} (llega con ${pctQueda(o.llegaAhoraPct)} en vez de ${pctQueda(o.llegaAntesPct)})`);
+      else partes.push(`cambia también ${el}`);
+    }
+    // los minutos son los del viaje entero: en ida y vuelta, los de los dos trayectos juntos
     const m = Math.round(x.difMinutos);
-    partes.push(m > 0 ? `llegas ${m}${NB}min más tarde` : m < 0 ? `llegas ${-m}${NB}min antes` : "llegas a la misma hora");
+    if (x.viajeCompleto) partes.push(m > 0 ? `ida y vuelta ${m}${NB}min más` : m < 0 ? `ida y vuelta ${-m}${NB}min menos` : "ida y vuelta, el mismo tiempo");
+    else partes.push(m > 0 ? `llegas ${m}${NB}min más tarde` : m < 0 ? `llegas ${-m}${NB}min antes` : "llegas a la misma hora");
   }
   // obliga a cargar por encima del 80 % en otra parada (o en esta): se dice dónde y hasta cuánto
   if (a.cargaMas) partes.push(`obliga a cargar hasta el ${Math.round(a.cargaMas.pct)}${NB}% en ${a.cargaMas.cargador.nombre.split(",")[0]}`);
@@ -512,7 +524,7 @@ const numeroParadas = (n) => plural(n, "parada", "paradas");
 export const TEXTO_TODAS_LAS_REDES = "Todas las redes";
 /** Los dos modos de la prioridad del plan, con la ayuda de cada uno. */
 export const TEXTO_PRIORIDAD = {
-  tiempo: { etiqueta: "Menos tiempo", ayuda: "El plan que llega antes (a ±5 min, el de menos paradas); cada parada cuenta 10 min." },
+  tiempo: { etiqueta: "Menos tiempo", ayuda: "Entre los planes a 5 min o menos del más rápido, el de menos cargadores sin revisar y, luego, el de menos paradas. Carga hasta el 80 %; más, solo si no hay otro plan, si llegas más de 5 min antes o si lleva menos paradas y llegas antes." },
   paradas: { etiqueta: "Menos paradas", ayuda: "El menor número de paradas y, entre esos, el más rápido." },
 };
 /** Los dos modos de uso de las tarjetas (solo se ofrecen con alguna tarjeta), con la ayuda de cada uno y la forma corta del resumen. */

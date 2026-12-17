@@ -127,7 +127,7 @@ test("las dos prioridades y los dos usos de las tarjetas, con su ayuda", () => {
   assert.equal(TEXTO_MODO_TARJETAS.flexible.etiqueta, "Con flexibilidad");
   assert.equal(TEXTO_MODO_TARJETAS.solo.etiqueta, "Solo con mis tarjetas");
   assert.equal(TEXTO_MODO_TARJETAS.flexible.ayuda, "Usa tus tarjetas cuando cuadran bien; si no, otros cargadores que cumplen lo pedido.");
-  for (const t of [...Object.values(TEXTO_PRIORIDAD), ...Object.values(TEXTO_MODO_TARJETAS)]) assert.ok(t.ayuda.length < 100, "una línea corta de ayuda");
+  for (const t of [...Object.values(TEXTO_PRIORIDAD), ...Object.values(TEXTO_MODO_TARJETAS)]) assert.ok(t.ayuda.length < 260 && t.ayuda.split(/(?<=\.)\s/).length <= 2, "ayuda corta: dos frases como mucho");
 });
 
 test("cómo se paga cada parada: con tarjeta, sin ella, y nada si el usuario no tiene tarjetas", () => {

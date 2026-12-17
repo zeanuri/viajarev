@@ -1164,14 +1164,34 @@ test("D2 · parada solo para el mínimo, casi en el destino: Bilbao → Burgos a
   assert.ok(t.aviso.some((a) => /carga al llegar/.test(a)));
 });
 
+test("D2 · Bilbao → Burgos al 70 % con mínimo 20: con el tiempo exigente se llegaría con el 5 % (bajo el margen), así que no se tapa con «Llegas sin parar»: sigue con su parada", () => {
+  const salidaMs = BURGOS_30D.obtenido.entrada.salidaMs;
+  const ev = evaluarViaje(BURGOS_30D.obtenido, ajustes({}, { soc0: 70, minimo: 20, salidaMs }));
+  const r = ev.trayectos[0];
+  assert.ok(r.sinParar.previsto.minPct >= 10 && r.sinParar.previsto.finalPct < 20, `previsto: sobre el margen, bajo el mínimo (${r.sinParar.previsto.finalPct})`);
+  assert.ok(r.sinParar.exigente.minPct < 10, `exigente: bajo el margen (${r.sinParar.exigente.minPct})`);
+  assert.equal(r.estado, "con_paradas");
+  assert.equal(r.paradas.length, 1);
+  assert.ok(!r.avisos.some((a) => /carga al llegar/.test(a)));
+  assert.notEqual(textosResultado(r, ev.ajustes).etiqueta, "Llegas sin parar");
+  // con el exigente puesto, lo mismo que antes
+  assert.equal(evaluarViaje(BURGOS_30D.obtenido, ajustes({}, { soc0: 70, minimo: 20, salidaMs }, { exigente: true })).trayectos[0].estado, "con_paradas");
+});
+
 test("D2 · no vale si la parada queda a más de 15 km del destino, ni si baja del margen, ni con la parada a mano", () => {
   const gasto = 55;
   const km = kmPara(gasto);
-  // solo falta el mínimo (llega con el 15 %, pide 25 %) y el cargador está a 5 km del final: sin paradas, con aviso de 5 km
+  // solo falta el mínimo (llega con el 20 %, pide 25 %; con el tiempo exigente, con el 11,8 %, aún sobre el margen) y el cargador está a 5 km del final: sin paradas, con aviso de 5 km
   const cerca5 = sintetico({ km, cargadores: [cargador("cerca", km - 5)] });
-  const a = evaluarViaje(cerca5, ajustesSint({}, { soc0: 70, minimo: 25 })).trayectos[0];
+  const a = evaluarViaje(cerca5, ajustesSint({}, { soc0: 75, minimo: 25 })).trayectos[0];
   assert.equal(a.estado, "sin_parar");
   assert.ok(a.avisos.map(sn).some((x) => /hay un cargador a 5 km del destino/.test(x)), a.avisos.join(" | "));
+  // 17-dic-2026: si con el tiempo exigente sin parar sí bajaría del margen (con el 70 %: 6,8 %), la regla no se aplica y el trayecto sigue con su parada
+  const justa = evaluarViaje(cerca5, ajustesSint({}, { soc0: 70, minimo: 25 })).trayectos[0];
+  assert.ok(justa.sinParar.exigente.minPct < 10 && justa.sinParar.previsto.minPct >= 10 && justa.sinParar.previsto.finalPct < 25, "el caso: previsto sobre el margen, exigente por debajo, mínimo sin cumplir");
+  assert.equal(justa.estado, "con_paradas");
+  assert.deepEqual(ids(justa), ["cerca"]);
+  assert.ok(!justa.avisos.some((x) => /carga al llegar/.test(x)));
   // el mismo trayecto con el cargador a 40 km del final: es una parada de verdad
   const lejos = sintetico({ km, cargadores: [cargador("lejos", km - 40)] });
   const b = evaluarViaje(lejos, ajustesSint({}, { soc0: 70, minimo: 25 })).trayectos[0];

@@ -428,10 +428,11 @@ function evaluarInterno(obtenido, ajustes, datosCarga, { secuencia = null, suger
     let plan = claveMemo === null ? undefined : memo.get(claveMemo);
     if (plan === undefined) { plan = planificar(r.args); if (claveMemo !== null) memo.set(claveMemo, plan); }
     // Parada solo para cumplir el mínimo, casi en el destino (usuario, 17-dic-2026): sin parar la batería nunca baja del margen, solo la llegada queda por debajo del mínimo y la única parada del plan
-    // está a ≤ PARADA_MINIMO_CERCA_KM del destino: no se para, y el aviso lo dice. No vale con paradas a mano ni cuando la ida sube su llegada para la vuelta (`forzar`).
+    // está a ≤ PARADA_MINIMO_CERCA_KM del destino: no se para, y el aviso lo dice. No vale con paradas a mano ni cuando la ida sube su llegada para la vuelta (`forzar`),
+    // ni si con el tiempo exigente la batería sin parar sí baja del margen (17-dic-2026): entonces el trayecto sigue como antes, con su parada y sus avisos.
     const unica = plan.paradas?.length === 1 ? plan.paradas[0] : null;
     if (!forzar && objetivoLlegada === null && !fijadas.length && unica && !unica.enDestino && sim[e].km - unica.km <= PARADA_MINIMO_CERCA_KM + EPS
-      && sinParar[e].minPct >= ef.margen - EPS && sinParar[e].finalPct < ef.minimo - EPS) {
+      && sinParar[e].minPct >= ef.margen - EPS && sinParar.exigente.minPct >= ef.margen - EPS && sinParar[e].finalPct < ef.minimo - EPS) {
       r.tipo = "sin_parar";
       r.sinParadaMinimo = { parada: unica, kmAlDestino: sim[e].km - unica.km };
       return r;
@@ -779,7 +780,8 @@ function anadirSugerencias(evaluacion, obtenido, ajustes, datosCarga) {
  * «Cambiar» una parada (decisión del usuario, 17-dic: «todo el viaje debería recalcularse»): cada alternativa es EXACTAMENTE lo que saldrá al elegirla. Para cada
  * cargador del tramo (entre la parada anterior y la siguiente, o el destino) se fija en lugar de esta parada y se recalcula el viaje entero con las reglas de
  * siempre (prioridad del viaje; tope del 80 %, y más solo si ahorra tiempo frente a otra parada). Vale si el plan lleva ese cargador y ya no lleva el de antes.
- * Cada una dice qué otras paradas cambian, si hay que cargar por encima del 80 % en alguna, cuántas paradas son y cuánto se llega antes o después.
+ * Cada una dice qué otras paradas cambian, si hay que cargar por encima del 80 % en alguna (solo si el plan de partida del trayecto no lo hacía), cuántas paradas son y cuánto se llega antes o después;
+ * en ida y vuelta, los minutos son los de todo el viaje (ida + vuelta) y `replanifica.otro` dice qué cambia en el otro trayecto.
  * Se prueban los `MAX_PROBAR` más cercanos a la parada y se dan los `MAX_ALTERNATIVAS` que llegan antes.
  */
 export function alternativasDeParada(obtenido, ajustes, datosCarga, id, indice) {
@@ -802,6 +804,12 @@ export function alternativasDeParada(obtenido, ajustes, datosCarga, id, indice) 
     .filter((c) => !c.enDestino && !propias.has(c.id) && c.km > desde && c.km < hasta && !esGemelo(parada.cargador, c.cargador)) // el gemelo del otro sentido de la autovía no es una alternativa
     .sort((x, y) => Math.abs(x.km - parada.km) - Math.abs(y.km - parada.km))
     .slice(0, MAX_PROBAR);
+  const yaPasaba = r.paradas.some((p) => p.salePct > TOPE_CARGA + 0.5);
+  // En ida y vuelta, elegir una parada de un trayecto puede cambiar el OTRO (la llegada de la ida se elige por el menor tiempo total ida + vuelta): los minutos son los de todo el viaje y, si el otro cambia, se dice qué cambia (17-dic-2026)
+  const otroBase = ev.trayectos.find((x) => x.id !== id) ?? null;
+  const totalDe = (e2) => e2.trayectos.reduce((suma, x) => suma + x.tiempos.totalMin, 0);
+  const totalBase = totalDe(ev);
+  const pctAbajo = (x) => Math.floor(Math.min(100, x) + 1e-9);
   const out = [];
   for (const c of cands) {
     const ajustes2 = fijarParada(ajustes, id, c.id, parada.manual ? parada.id : null);
@@ -816,14 +824,26 @@ export function alternativasDeParada(obtenido, ajustes, datosCarga, id, indice) 
     // carga… deberían desaparecer»): se llega con más del 50 % o se cargan menos de 20 puntos (cifras del usuario, 17-dic)
     if (q.llegaPct > ALT_LLEGADA_MAX || q.salePct - q.llegaPct < ALT_CARGA_MIN) continue;
     const cambian = r2.paradas.filter((p, j) => j !== k && !propias.has(p.id)).map((p) => p.cargador);
-    // «obliga a cargar hasta el N %»: solo donde la alternativa obliga a pasar del 80 % y el plan de partida no lo hacía en ese cargador (si ya cargaba por encima del 80 % ahí, no es una novedad)
-    const yaPasaba = (p) => r.paradas.some((x) => x.id === p.id && x.salePct > TOPE_CARGA + 0.5);
-    const s = r2.paradas.filter((p) => p.salePct > TOPE_CARGA + 0.5 && !yaPasaba(p)).sort((x, y) => y.salePct - x.salePct)[0];
+    // «obliga a cargar hasta el N %»: solo si el plan de partida de este trayecto no cargaba por encima del 80 % en ninguna parada (si ya lo hacía, no es una novedad; 17-dic-2026)
+    const s = yaPasaba ? undefined : r2.paradas.filter((p) => p.salePct > TOPE_CARGA + 0.5).sort((x, y) => y.salePct - x.salePct)[0];
+    let otro = null;
+    const otro2 = otroBase ? ev2.trayectos.find((x) => x.id === otroBase.id) : null;
+    if (otroBase && otro2) {
+      const antesIds = otroBase.paradas.map((p) => p.id);
+      const ahoraIds = otro2.paradas.map((p) => p.id);
+      const quitan = otroBase.paradas.filter((p) => !ahoraIds.includes(p.id)).map((p) => p.cargador);
+      const ponen = otro2.paradas.filter((p) => !antesIds.includes(p.id)).map((p) => p.cargador);
+      const llegaAntes = otroBase.bateria.finalPct;
+      const llegaAhora = otro2.bateria.finalPct;
+      if (quitan.length || ponen.length || pctAbajo(llegaAntes) !== pctAbajo(llegaAhora) || Math.abs(otro2.tiempos.totalMin - otroBase.tiempos.totalMin) >= 0.5) {
+        otro = { id: otroBase.id, antes: otroBase.paradas.length, paradas: otro2.paradas.length, quitan, ponen, llegaAntesPct: llegaAntes, llegaAhoraPct: llegaAhora };
+      }
+    }
     out.push({
       id: c.id, enDestino: false, cargador: c.cargador, km: c.km, desvioKm: c.desvioKm, precio: q.precio, precioFranja: q.precioFranja ?? null, precioRango: q.precioRango ?? null,
       precioAprox: q.precioAprox ?? true, precioVariable: q.precioVariable ?? false, pago: q.pago ?? null, conTarjeta: q.conTarjeta ?? false,
       cargaMas: s ? { cargador: s.cargador, pct: s.salePct } : null,
-      replanifica: { paradas: r2.paradas.length, antes: r.paradas.length, cambian, difMinutos: p2.minutosTotal - plan.minutosTotal },
+      replanifica: { paradas: r2.paradas.length, antes: r.paradas.length, cambian, difMinutos: totalDe(ev2) - totalBase, viajeCompleto: otroBase !== null, otro },
       resultado: null,
       ajustes2,
     });
