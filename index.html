@@ -43,14 +43,14 @@
 <meta name="color-scheme" content="light">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231B7A45'/%3E%3Cpath d='M18 4 8 18h7l-1 10 10-14h-7z' fill='%23fff'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="vendor/leaflet/leaflet.css">
-<link rel="stylesheet" href="css/app.css?v=59ea7209">
+<link rel="stylesheet" href="css/app.css?v=8001d7b4">
 <script src="vendor/leaflet/leaflet.js"></script>
 <!-- versiones: las escribe tools/version.mjs; no se editan a mano -->
 <script type="importmap">
 {
  "imports": {
   "./js/ajustes.js": "./js/ajustes.js?v=8fe48506",
-  "./js/app.js": "./js/app.js?v=06605f2d",
+  "./js/app.js": "./js/app.js?v=3cb47f79",
   "./js/calculo.js": "./js/calculo.js?v=45ad6c1c",
   "./js/carga.js": "./js/carga.js?v=b05d5542",
   "./js/censo.js": "./js/censo.js?v=8dd17bcd",
@@ -208,23 +208,24 @@
     <div class="col-lugares" id="parte-lugares">
       <div id="slot-origen"></div>
       <div id="slot-destino"></div>
+      <!-- «Pasando por» va debajo de «Solo ida» / «Ida y vuelta» (usuario, 17-dic-2026): su ayuda depende de esa elección -->
+      <fieldset class="grupo">
+        <legend>Trayecto</legend>
+        <div class="opciones">
+          <label class="opcion"><input type="radio" name="trayecto" id="tr-ida" value="ida" checked> Solo ida</label>
+          <label class="opcion"><input type="radio" name="trayecto" id="tr-idavuelta" value="ida-vuelta"> Ida y vuelta</label>
+        </div>
+      </fieldset>
       <div id="intermedios" class="intermedios"></div>
       <div class="fila-por">
         <button type="button" id="anadir-intermedio" class="boton" aria-describedby="ayuda-por">+ Pasando por</button>
-        <p class="ayuda" id="ayuda-por">Hasta 2 puntos intermedios, solo en la ida (con «Solo ida» también). La vuelta va de destino a origen sin pasar por ellos.</p>
+        <p class="ayuda" id="ayuda-por">Hasta 2 puntos intermedios en el camino.</p>
       </div>
     </div>
 
     <div class="col-datos">
 
     <div id="parte-datos" class="parte-datos">
-    <fieldset class="grupo">
-      <legend>Trayecto</legend>
-      <div class="opciones">
-        <label class="opcion"><input type="radio" name="trayecto" id="tr-idavuelta" value="ida-vuelta" checked> Ida y vuelta</label>
-        <label class="opcion"><input type="radio" name="trayecto" id="tr-ida" value="ida"> Solo ida</label>
-      </div>
-    </fieldset>
 
     <div class="pila">
       <fieldset class="grupo">

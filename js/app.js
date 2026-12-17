@@ -584,11 +584,16 @@ async function iniciar() {
   function rotularPor() {
     camposPor.forEach((c, i) => {
       const n = i + 1;
-      const rotulo = camposPor.length > 1 ? `Pasando por ${n} (solo en la ida)` : "Pasando por (solo en la ida)";
+      const sufijo = $("#tr-idavuelta").checked ? " (solo en la ida)" : "";
+      const rotulo = (camposPor.length > 1 ? `Pasando por ${n}` : "Pasando por") + sufijo;
       c.lugar.rotular(rotulo, `punto intermedio ${n}`, String(n));
       c.quitar.setAttribute("aria-label", `Quitar el punto intermedio ${n}`);
     });
     filaPor.hidden = camposPor.length >= MAX_POR;
+    // la ayuda sigue a la elección: con «Ida y vuelta» se dice que la vuelta no pasa por ellos
+    $("#ayuda-por").textContent = $("#tr-idavuelta").checked
+      ? `Hasta ${MAX_POR} puntos intermedios, solo en la ida. La vuelta va de destino a origen sin pasar por ellos.`
+      : `Hasta ${MAX_POR} puntos intermedios en el camino.`;
   }
 
   function anadirPor(restaurado = null) {
@@ -951,6 +956,7 @@ async function iniciar() {
   function actualizarTrayecto() {
     $("#grupo-vuelta-fecha").hidden = !$("#tr-idavuelta").checked;
     $("#grupo-vuelta").hidden = !conVuelta();
+    rotularPor();
   }
 
   function guardarFormulario() {
@@ -1463,7 +1469,8 @@ async function iniciar() {
     const sinPastilla = r.estado === "sin_parar" || r.estado === "justo";
     const reintentar = (texto = TEXTO_REINTENTAR) => h("button", { type: "button", class: "boton", onclick: () => reevaluar({ datos: true }) }, texto);
     return h("article", { class: `trayecto e-${r.estado} c-${r.carga}`, "aria-label": x.titulo },
-      h("h3", { class: "t-titulo" }, x.titulo),
+      // «IDA» / «VUELTA» bien visibles (usuario, 17-dic-2026); el resto del título (origen → destino, hora), debajo y pequeño
+      h("h3", { class: `t-titulo t-${r.id}` }, h("span", { class: "t-sentido" }, NOMBRE_TRAYECTO[r.id] ?? ""), h("span", { class: "t-ruta" }, x.titulo.split(" · ").slice(1).join(" · "))),
       sinPastilla ? null : h("p", { class: "pastilla" }, x.etiqueta),
       x.resumen ? h("p", { class: "t-principal" }, x.resumen) : null,
       x.tarjetas ? h("p", { class: "t-tarjetas" }, x.tarjetas) : null,
